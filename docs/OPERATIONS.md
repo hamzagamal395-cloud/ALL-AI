@@ -51,6 +51,13 @@ Older deployments used a process-generated encryption key when `API_KEY_ENCRYPTI
 - ALL AI sends `X-Fal-Object-Lifecycle-Preference` with a seven-day expiry on generated outputs, and a one-hour expiry on uploaded reference images. Fal CDN files are publicly accessible during their retention window. ALL AI downloads fal outputs to private local storage after completion when the user is polling the job. If the app is not running/polling, do not assume the remote URL has already been archived.
 - Local video files are removed when the corresponding job is deleted. Back up the mounted volume according to the product's retention policy.
 
+## NVIDIA NIM preview provider
+
+- NVIDIA API Catalog exposes selected NVIDIA-hosted Free Endpoints through the Developer Program, using `https://integrate.api.nvidia.com/v1` and OpenAI-compatible chat completions.
+- The current Nemotron 3.5 Lightning 30B A3B model page reports its Free Endpoint as available. Rate limits vary by model and account; NVIDIA directs users to the API Catalog UI for their own limits rather than publishing one universal quota.
+- NVIDIA states that Developer Program access is for prototyping, research, development and testing, not production. Its hosted preview terms warn that prompts and outputs may be logged and used to improve products. Do not send confidential or sensitive data.
+- Save an NVIDIA API key in Settings → Connected Providers. The catalog marks the endpoint as limited-free and beta; it is not eligible for automatic routing.
+
 ## SambaCloud free-tier provider
 
 - SambaCloud is connected through the OpenAI-compatible API at `https://api.sambanova.ai/v1`.
