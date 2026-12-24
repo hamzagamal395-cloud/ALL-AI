@@ -85,6 +85,41 @@ test('Cohere v2 responses are parsed without changing the redirect policy', asyn
   });
 });
 
+test('SambaCloud uses the documented models endpoint for key verification', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.sambanova.ai/v1/models');
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-sambanova-key');
+    return new Response('{}', { status: 200 });
+  }, async () => {
+    const result = await createThirdPartyAdapter('sambanova').verifyKey!('test-sambanova-key');
+    assert.deepEqual(result, { valid: true });
+  });
+});
+
+test('SambaCloud uses the current case-sensitive model ID on its OpenAI-compatible chat endpoint', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.sambanova.ai/v1/chat/completions');
+    assert.equal(init?.method, 'POST');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-sambanova-key');
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    assert.equal(body.model, 'gemma-4-31B-it');
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: 'SambaCloud response.' } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await createThirdPartyAdapter('sambanova').generate({
+      modelId: 'gemma-4-31B-it',
+      prompt: 'Explain the result.',
+      apiKey: 'test-sambanova-key',
+    });
+    assert.equal(result.text, 'SambaCloud response.');
+    assert.equal(result.providerId, 'sambanova');
+  });
+});
+
 test('short provider API keys are rejected before network access', async () => {
   let fetchCalled = false;
   await withMockFetch(async () => {
