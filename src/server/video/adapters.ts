@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { VideoAspectRatio, VideoJobStatus, VideoResolution } from '../../types/video.ts';
 import type { VideoPollOutput, VideoProviderAdapter, VideoSubmitInput, VideoSubmitOutput } from './types.ts';
 import { readResponseBufferLimited } from './storage.ts';
