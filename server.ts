@@ -1237,9 +1237,15 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     }
   }
 
-  if ((data.mode === 'video_to_video' || data.mode === 'extend') && data.sourceVideoUrl) {
+  if (data.mode === 'video_to_video' || data.mode === 'extend') {
+    if (!data.sourceVideoUrl) {
+      res.status(400).json({
+        error: `${data.mode === 'extend' ? 'A source video' : 'A source video'} URL is required for this mode.`,
+      });
+      return;
+    }
     if (!isSafeRemoteVideoUrl(data.sourceVideoUrl)) {
-      res.status(400).json({ error: 'Source video URL must be a public HTTPS URL.' });
+      res.status(400).json({ error: 'Source video URL must be a public HTTPS URL without embedded credentials or private IP addresses.' });
       return;
     }
   }
