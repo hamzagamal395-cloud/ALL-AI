@@ -81,6 +81,9 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
   const [referenceImageName, setReferenceImageName] = useState<string | null>(null);
   const [sourceVideoUrl, setSourceVideoUrl] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pollScheduleRef = useRef(
+    new Map<string, { attempts: number; lastAttemptAt: number; inFlight: boolean }>(),
+  );
 
   const [enhancing, setEnhancing] = useState(false);
   const [enhancement, setEnhancement] = useState<VideoPromptEnhanceResult | null>(null);
@@ -166,7 +169,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
     setConfirmPotentialCharges(false);
   }, [selectedModelId, mode, durationSec, resolution]);
 
-  // Poll any active queued/processing jobs every 4 seconds
+  // Back off provider polling from 5s to 20s to reduce API pressure on long jobs.
   const hasPendingJobs = useMemo(
     () => jobs.some((j) => j.status === 'queued' || j.status === 'processing'),
     [jobs],
@@ -174,17 +177,42 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
 
   useEffect(() => {
     if (!user || !hasPendingJobs) return;
+
     const timer = window.setInterval(async () => {
       const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'processing');
-      for (const j of pending) {
+      const pendingIds = new Set(pending.map((job) => job.id));
+
+      for (const jobId of pollScheduleRef.current.keys()) {
+        if (!pendingIds.has(jobId)) pollScheduleRef.current.delete(jobId);
+      }
+
+      const now = Date.now();
+      for (const job of pending) {
+        let schedule = pollScheduleRef.current.get(job.id);
+        if (!schedule) {
+          schedule = { attempts: 0, lastAttemptAt: now, inFlight: false };
+          pollScheduleRef.current.set(job.id, schedule);
+          continue;
+        }
+
+        const intervalMs = Math.min(5000 * Math.pow(1.5, schedule.attempts), 20_000);
+        if (schedule.inFlight || now - schedule.lastAttemptAt < intervalMs) continue;
+
+        schedule.inFlight = true;
+        schedule.lastAttemptAt = now;
+        schedule.attempts += 1;
+
         try {
-          const updated = await pollVideoJobApi(j.id);
+          const updated = await pollVideoJobApi(job.id);
           setJobs((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
         } catch (err) {
           console.error('Video job poll failed:', err);
+        } finally {
+          schedule.inFlight = false;
         }
       }
-    }, 4000);
+    }, 1000);
+
     return () => window.clearInterval(timer);
   }, [user, hasPendingJobs, jobs]);
 
