@@ -128,12 +128,48 @@ test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async ()
   });
 });
 
-test('fal LTX-2.3 I2V sends the reference image and portrait framing', async () => {
+test('fal LTX-2.3 I2V uploads the reference image to its CDN and sends the returned URL', async () => {
   const image = 'data:image/png;base64,aGVsbG8=';
+  const fileUrl = 'https://v3b.fal.media/files/b/test/reference.png';
+  let callIndex = 0;
+
   await withMockFetch(async (url, init) => {
+    callIndex += 1;
+
+    if (callIndex === 1) {
+      assert.equal(
+        url,
+        'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
+      );
+      assert.equal(init?.method, 'POST');
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Key test-provider-key');
+      const lifecycle = JSON.parse(
+        new Headers(init?.headers).get('X-Fal-Object-Lifecycle') || '{}',
+      ) as { expiration_duration_seconds?: number };
+      assert.equal(lifecycle.expiration_duration_seconds, 3600);
+
+      const uploadRequest = parseBody(init);
+      assert.equal(uploadRequest.content_type, 'image/png');
+      assert.match(String(uploadRequest.file_name), /^all-ai-reference-[a-f0-9-]+\.png$/);
+
+      return new Response(JSON.stringify({
+        upload_url: 'https://v3b.fal.media/files/upload-token',
+        file_url: fileUrl,
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+
+    if (callIndex === 2) {
+      assert.equal(url, 'https://v3b.fal.media/files/upload-token');
+      assert.equal(init?.method, 'PUT');
+      assert.equal(new Headers(init?.headers).get('Content-Type'), 'image/png');
+      assert.deepEqual(Buffer.from(init?.body as Uint8Array), Buffer.from('hello'));
+      return new Response(null, { status: 200 });
+    }
+
+    assert.equal(callIndex, 3);
     assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/image-to-video');
     const body = parseBody(init);
-    assert.equal(body.image_url, image);
+    assert.equal(body.image_url, fileUrl);
     assert.equal(body.video_size, 'portrait_16_9');
     assert.equal(body.fps, 24);
     assert.equal(body.num_frames, 120);
@@ -150,6 +186,7 @@ test('fal LTX-2.3 I2V sends the reference image and portrait framing', async () 
       aspectRatio: '9:16',
     });
     assert.equal(result.externalJobId, 'fal-i2v');
+    assert.equal(callIndex, 3);
   });
 });
 
