@@ -1111,17 +1111,15 @@ app.get('/api/video/catalog', async (req: AuthRequest, res) => {
     const connectedMap = new Map(statuses.map((s) => [s.id, s.connected]));
 
     const models: VideoModelWithStatus[] = VIDEO_MODELS.map((m) => {
-      const connected = m.providerId
-        ? !m.requiresPaidApproval && Boolean(connectedMap.get(m.providerId))
-        : false;
-      const activatable = Boolean(m.providerId && !m.requiresPaidApproval && m.apiModelId);
+      const connected = m.providerId ? Boolean(connectedMap.get(m.providerId)) : false;
+      const activatable = Boolean(m.providerId && m.apiModelId);
       let statusLabel = PRICING_TIER_LABELS[m.pricingTier] ?? m.pricingTier;
-      if (m.requiresPaidApproval) {
-        statusLabel = 'Paid Only · Not Activated';
-      } else if (!m.providerId) {
+      if (!m.providerId) {
         statusLabel = 'Self-Host Only · Completely Free';
-      } else if (connected) {
+      } else if (connected && m.pricingTier === 'completely_free') {
         statusLabel = 'Connected · Ready';
+      } else if (connected) {
+        statusLabel = 'Connected · Per-Generation Confirmation Required';
       } else {
         statusLabel = `Key Required (${m.providerId})`;
       }
@@ -1181,6 +1179,8 @@ const submitVideoSchema = z.object({
   resolution: z.enum(['480p', '540p', '720p', '1080p']).default('720p'),
   referenceImageDataUrl: z.string().max(7_000_000).optional(),
   sourceVideoUrl: z.string().url().max(1000).optional(),
+  // Explicit, one-request consent. Never persist this as a blanket billing authorization.
+  confirmPotentialCharges: z.boolean().default(false),
 });
 
 app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthRequest, res) => {
@@ -1197,9 +1197,12 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     return;
   }
 
-  if (spec.requiresPaidApproval) {
-    res.status(403).json({
-      error: `${spec.name} is a paid-only model and has not been activated. Explicitly approve paid billing before enabling it.`,
+  const requiresSpendConsent = spec.pricingTier !== 'completely_free';
+  if (requiresSpendConsent && !data.confirmPotentialCharges) {
+    res.status(402).json({
+      error: `${spec.name} may consume trial credits or incur provider charges. Review the displayed estimate and explicitly confirm this single generation before submitting.`,
+      requiresConfirmation: true,
+      pricingTier: spec.pricingTier,
     });
     return;
   }
