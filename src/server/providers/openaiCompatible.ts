@@ -200,9 +200,22 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
       });
 
       if (res.status === 202 && cfg.asyncStatusUrlTemplate) {
-        const requestId = res.headers.get('NVCF-REQID');
+        // NVIDIA may expose the same UUID through the NVCF-REQID header or
+        // a JSON requestId field, depending on the API gateway response.
+        let requestId = res.headers.get('NVCF-REQID');
+        if (!requestId) {
+          try {
+            const asyncBody = (await res.json()) as {
+              requestId?: string;
+              request_id?: string;
+            };
+            requestId = asyncBody.requestId ?? asyncBody.request_id ?? null;
+          } catch {
+            requestId = null;
+          }
+        }
         if (!requestId || !/^[0-9a-f-]{36}$/i.test(requestId)) {
-          throw new Error(`${providerId} accepted the request asynchronously but did not return a valid NVCF-REQID.`);
+          throw new Error(`${providerId} accepted the request asynchronously but did not return a valid NVCF request ID.`);
         }
 
         let completed = false;
