@@ -93,12 +93,12 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
     apiModelId: 'wan-video/wan-2.2-t2v-fast',
     pricingTier: 'limited_free_tier',
     pricingNote:
-      'Replicate trial sandbox has strict caps; API calls bill per second of output (~$0.05/s at 480p, ~$0.09/s at 720p).',
+      'Replicate may offer limited trial credits. Current base pricing is $0.05 per 480p output or $0.10 per 720p output; stitched videos submit and pay for multiple clips.',
     pricingEstimate: {
-      type: 'per_second',
-      byResolution: { '480p': 0.05, '720p': 0.09 },
-      unitLabel: '~$0.05–$0.09 / sec',
-      note: 'Estimated from Replicate Wan 2.2 Fast per-second pricing at 16fps; actual charges depend on GPU runtime.',
+      type: 'per_clip',
+      byResolution: { '480p': 0.05, '720p': 0.10 },
+      unitLabel: '$0.05 / 480p clip · $0.10 / 720p clip',
+      note: 'Replicate lists fixed per-output pricing for the base variant. Multi-clip stitched videos incur one output charge per submitted clip; interpolation is disabled.',
     },
     description:
       'Accelerated open-source text-to-video model with asynchronous prediction polling.',
@@ -127,12 +127,12 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
     apiModelId: 'wan-video/wan-2.2-i2v-fast',
     pricingTier: 'limited_free_tier',
     pricingNote:
-      'Replicate trial sandbox has strict caps; API calls bill per second of output (~$0.05/s at 480p, ~$0.09/s at 720p).',
+      'Replicate may offer limited trial credits. Current base pricing is $0.05 per 480p output or $0.11 per 720p output; interpolation is disabled.',
     pricingEstimate: {
-      type: 'per_second',
-      byResolution: { '480p': 0.05, '720p': 0.09 },
-      unitLabel: '~$0.05–$0.09 / sec',
-      note: 'Estimated from Replicate Wan 2.2 I2V Fast per-second pricing at 16fps; actual charges depend on GPU runtime.',
+      type: 'per_clip',
+      byResolution: { '480p': 0.05, '720p': 0.11 },
+      unitLabel: '$0.05 / 480p clip · $0.11 / 720p clip',
+      note: 'Replicate lists fixed per-output pricing for the base image-to-video variant. Interpolation is disabled, and this model does not stitch clips.',
     },
     description:
       'Image-conditioned Wan 2.2 video generation for animating a still reference frame.',
