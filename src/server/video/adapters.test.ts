@@ -363,6 +363,24 @@ test('Replicate polling rejects API lookalike subdomains before sending the API 
   assert.equal(fetchCalled, false);
 });
 
+test('Replicate polling rejects nonstandard ports on an allowed API host', async () => {
+  let fetchCalled = false;
+  await withMockFetch(async () => {
+    fetchCalled = true;
+    return new Response('{}', { status: 200 });
+  }, async () => {
+    await assert.rejects(
+      replicateVideoAdapter.poll!(
+        'test-provider-key',
+        'prediction-123',
+        'https://api.replicate.com:8443/v1/predictions/prediction-123',
+      ),
+      /default port/,
+    );
+  });
+  assert.equal(fetchCalled, false);
+});
+
 test('Replicate polling rejects credential-bearing API URLs', async () => {
   let fetchCalled = false;
   await withMockFetch(async () => {
