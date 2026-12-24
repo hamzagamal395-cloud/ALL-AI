@@ -19,6 +19,7 @@ import {
   VIDEO_STYLES,
   estimateVideoCost,
   getClipPlan,
+  getSupportedVideoDurations,
 } from '../data/videoCatalog.ts';
 import {
   deleteVideoJobApi,
@@ -140,6 +141,11 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
     [modelsForMode, selectedModelId],
   );
 
+  const supportedDurations = useMemo(
+    () => selectedModel ? getSupportedVideoDurations(selectedModel, resolution) : [],
+    [selectedModel, resolution],
+  );
+
   useEffect(() => {
     if (modelsForMode.length === 0 || modelsForMode.some((m) => m.id === selectedModelId)) {
       return;
@@ -151,17 +157,24 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
     setSelectedModelId(preferred.id);
   }, [mode, modelsForMode, selectedModelId]);
 
-  // Clamp settings to selected model's real supported values
+  // Clamp settings to the selected model and resolution-specific provider limits.
   useEffect(() => {
     if (!selectedModel) return;
+
     if (!selectedModel.aspectRatios.includes(aspectRatio)) {
       setAspectRatio(selectedModel.aspectRatios[0]);
     }
-    if (!selectedModel.durationsSec.includes(durationSec)) {
-      setDurationSec(selectedModel.durationsSec[0]);
+
+    const compatibleResolution = selectedModel.resolutions.includes(resolution)
+      ? resolution
+      : selectedModel.resolutions[0];
+    if (compatibleResolution !== resolution) {
+      setResolution(compatibleResolution);
     }
-    if (!selectedModel.resolutions.includes(resolution)) {
-      setResolution(selectedModel.resolutions[0]);
+
+    const allowedDurations = getSupportedVideoDurations(selectedModel, compatibleResolution);
+    if (!allowedDurations.includes(durationSec)) {
+      setDurationSec(allowedDurations[0] ?? selectedModel.durationsSec[0]);
     }
   }, [selectedModel, aspectRatio, durationSec, resolution]);
 
@@ -699,7 +712,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 role="radiogroup"
                 aria-label="Video duration"
               >
-                {selectedModel.durationsSec.map((d) => {
+                {supportedDurations.map((d) => {
                   const plan = getClipPlan(selectedModel, d);
                   const active = durationSec === d;
                   return (
