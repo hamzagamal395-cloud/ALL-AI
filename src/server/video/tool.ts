@@ -364,7 +364,19 @@ export async function runVideoToolFromChat(params: {
             if (updated) row = updated;
           } else if (submitted.status === 'succeeded' && submitted.outputVideoUrl) {
             try {
-              const downloaded = await downloadRemoteVideoBuffer(submitted.outputVideoUrl);
+              const outputHosts =
+                providerId === 'replicate'
+                  ? ['replicate.delivery']
+                  : providerId === 'fal'
+                    ? ['fal.media']
+                    : [];
+              if (outputHosts.length === 0) {
+                throw new Error('No trusted archival host is configured for this provider.');
+              }
+              const downloaded = await downloadRemoteVideoBuffer(
+                submitted.outputVideoUrl,
+                outputHosts,
+              );
               const filename = await saveVideoBuffer(row.id, downloaded.buffer);
               const updated = await updateVideoJobRow(params.userId, row.id, {
                 localFilename: filename,
