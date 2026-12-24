@@ -10,7 +10,11 @@ let signingKey: Buffer | null = null;
 function getMediaSigningKey(): Buffer {
   const configured = process.env['API_KEY_ENCRYPTION_SECRET'];
   if (configured && configured.trim().length > 0) {
-    return crypto.createHash('sha256').update(`media:${configured.trim()}`).digest();
+    const secret = configured.trim();
+    if (secret.length < 32) {
+      throw new Error('API_KEY_ENCRYPTION_SECRET must contain at least 32 characters.');
+    }
+    return crypto.createHash('sha256').update(`media:${secret}`, 'utf8').digest();
   }
   if (process.env['NODE_ENV'] === 'production') {
     throw new Error(
