@@ -78,7 +78,7 @@ test('Replicate Wan 2.2 T2V submits frames within the current provider schema', 
 });
 
 test('Replicate Wan 2.2 I2V includes the uploaded reference image and valid frame count', async () => {
-  const image = 'data:image/png;base64,aGVsbG8=';
+  const image = 'data:image/png;base64,iVBORw0KGgo=';
   await withMockFetch(async (_url, init) => {
     const body = parseBody(init);
     const modelInput = body.input as Record<string, unknown>;
@@ -174,7 +174,10 @@ test('fal LTX-2.5 Fast I2V uploads the reference image to its CDN and sends the 
       assert.equal(url, 'https://v3b.fal.media/files/upload-token');
       assert.equal(init?.method, 'PUT');
       assert.equal(new Headers(init?.headers).get('Content-Type'), 'image/png');
-      assert.deepEqual(Buffer.from(init?.body as Uint8Array), Buffer.from('hello'));
+      assert.deepEqual(
+        Buffer.from(init?.body as Uint8Array),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
       return new Response(null, { status: 200 });
     }
 
@@ -221,6 +224,25 @@ test('fal image upload rejects unsupported or malformed image data before networ
         referenceImageDataUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
       }),
       /valid PNG, JPEG, or WEBP/,
+    );
+  });
+  assert.equal(fetchCalled, false);
+});
+
+test('fal image upload rejects bytes that do not match the declared image MIME type', async () => {
+  let fetchCalled = false;
+  await withMockFetch(async () => {
+    fetchCalled = true;
+    return new Response('{}', { status: 500 });
+  }, async () => {
+    await assert.rejects(
+      falVideoAdapter.submit({
+        ...baseInput,
+        apiModelId: 'lightricks/ltx-2.5/image-to-video/fast',
+        mode: 'image_to_video',
+        referenceImageDataUrl: 'data:image/png;base64,aGVsbG8=',
+      }),
+      /bytes do not match the declared image\/png format/,
     );
   });
   assert.equal(fetchCalled, false);
