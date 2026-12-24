@@ -141,7 +141,7 @@ test('fal LTX-2.5 Fast T2V sends camera motion and audio settings with the curre
 });
 
 test('fal LTX-2.5 Fast I2V uploads the reference image to its CDN and sends the returned URL', async () => {
-  const image = 'data:image/png;base64,aGVsbG8=';
+  const image = 'data:image/png;base64,iVBORw0KGgo=';
   const fileUrl = 'https://v3b.fal.media/files/b/test/reference.png';
   let callIndex = 0;
 
