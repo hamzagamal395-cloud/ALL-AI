@@ -59,6 +59,24 @@ test('limits guest requests per IP and returns Retry-After on overflow', () => {
   assert.match(String((blocked.jsonBody as { error?: string }).error), /test uploads/);
 });
 
+test('denies guests immediately when the route has a zero guest allowance', () => {
+  const limiter = createRateLimiter({
+    windowMs: 60_000,
+    maxAuthenticated: 5,
+    maxGuest: 0,
+    label: 'authenticated-only route',
+  });
+
+  const blocked = invoke(limiter, { ip: '198.51.100.10' });
+  assert.equal(blocked.nextCount, 0);
+  assert.equal(blocked.statusCode, 429);
+  assert.equal(blocked.headers.get('Retry-After'), '60');
+  assert.match(
+    String((blocked.jsonBody as { error?: string }).error),
+    /not available to guests/,
+  );
+});
+
 test('keeps guest IP buckets separate', () => {
   const limiter = createRateLimiter({
     windowMs: 60_000,
