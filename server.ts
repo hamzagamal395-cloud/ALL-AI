@@ -1246,6 +1246,17 @@ const submitVideoSchema = z.object({
   resolution: z.enum(['480p', '540p', '720p', '1080p', '1440p', '2160p']).default('720p'),
   referenceImageDataUrl: z.string().max(7_000_000).optional(),
   sourceVideoUrl: z.string().url().max(1000).optional(),
+  cameraMotion: z.enum([
+    'dolly_in',
+    'dolly_out',
+    'dolly_left',
+    'dolly_right',
+    'jib_up',
+    'jib_down',
+    'static',
+    'focus_shift',
+  ]).nullable().optional(),
+  generateAudio: z.boolean().optional(),
   // Explicit, one-request consent. Never persist this as a blanket billing authorization.
   confirmPotentialCharges: z.boolean().default(false),
 });
@@ -1366,6 +1377,8 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
             resolution: effectiveResolution,
             referenceImageDataUrl: data.referenceImageDataUrl,
             sourceVideoUrl: data.sourceVideoUrl,
+            cameraMotion: data.cameraMotion,
+            generateAudio: data.generateAudio,
           });
           return {
             index: idx,
@@ -1409,6 +1422,8 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
         resolution: effectiveResolution,
         referenceImageDataUrl: data.referenceImageDataUrl,
         sourceVideoUrl: data.sourceVideoUrl,
+            cameraMotion: data.cameraMotion,
+            generateAudio: data.generateAudio,
       });
 
       const row = await createVideoJobRow({
