@@ -1111,11 +1111,16 @@ app.get('/api/video/catalog', async (req: AuthRequest, res) => {
     const connectedMap = new Map(statuses.map((s) => [s.id, s.connected]));
 
     const models: VideoModelWithStatus[] = VIDEO_MODELS.map((m) => {
-      const connected = m.providerId ? Boolean(connectedMap.get(m.providerId)) : false;
-      const activatable = Boolean(m.providerId && m.apiModelId);
+      const hasProviderAdapter = Boolean(m.providerId && getVideoAdapter(m.providerId));
+      const connected = m.providerId
+        ? hasProviderAdapter && Boolean(connectedMap.get(m.providerId))
+        : false;
+      const activatable = Boolean(m.providerId && m.apiModelId && hasProviderAdapter);
       let statusLabel = PRICING_TIER_LABELS[m.pricingTier] ?? m.pricingTier;
       if (!m.providerId) {
         statusLabel = 'Self-Host Only · Completely Free';
+      } else if (!hasProviderAdapter) {
+        statusLabel = 'Integration Unavailable · No Video Adapter';
       } else if (connected && m.pricingTier === 'completely_free') {
         statusLabel = 'Connected · Ready';
       } else if (connected) {
