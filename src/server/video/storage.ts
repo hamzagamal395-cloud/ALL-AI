@@ -177,9 +177,13 @@ export function isPublicIpAddress(address: string): boolean {
       normalized.startsWith('fd') ||
       /^fe[89ab]/.test(normalized) ||
       normalized.startsWith('ff') ||
-      normalized.startsWith('2001:db8:') ||
-      normalized.startsWith('2001:10:') ||
-      normalized.startsWith('2001:20:')
+      normalized.startsWith('2001:2:') || // benchmarking range
+      normalized.startsWith('2001:3:') || // special-purpose protocol assignments
+      normalized.startsWith('2001:db8:') || // documentation
+      normalized.startsWith('2001:10:') || // ORCHID
+      normalized.startsWith('2001:20:') || // ORCHIDv2
+      normalized.startsWith('2002:') || // 6to4 transition addresses
+      normalized.startsWith('3fff:')
     ) {
       return false;
     }
