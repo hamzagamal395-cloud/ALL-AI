@@ -31,6 +31,7 @@ import {
 } from '../lib/api.ts';
 import type {
   VideoAspectRatio,
+  VideoCameraMotion,
   VideoJobRecord,
   VideoMode,
   VideoModelWithStatus,
@@ -75,6 +76,8 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [durationSec, setDurationSec] = useState<number>(5);
   const [resolution, setResolution] = useState<VideoResolution>('720p');
+  const [cameraMotion, setCameraMotion] = useState<VideoCameraMotion | null>(null);
+  const [generateAudio, setGenerateAudio] = useState(true);
   // Consent is per generation only; changing model/settings requires a fresh acknowledgement.
   const [confirmPotentialCharges, setConfirmPotentialCharges] = useState(false);
 
@@ -146,6 +149,10 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
     [selectedModel, resolution],
   );
 
+  const supportsLtx25Controls = Boolean(
+    selectedModel?.apiModelId?.startsWith('lightricks/ltx-2.5/'),
+  );
+
   useEffect(() => {
     if (modelsForMode.length === 0 || modelsForMode.some((m) => m.id === selectedModelId)) {
       return;
@@ -180,7 +187,14 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
 
   useEffect(() => {
     setConfirmPotentialCharges(false);
-  }, [selectedModelId, mode, durationSec, resolution]);
+  }, [selectedModelId, mode, durationSec, resolution, cameraMotion, generateAudio]);
+
+  useEffect(() => {
+    if (!supportsLtx25Controls) {
+      setCameraMotion(null);
+      setGenerateAudio(true);
+    }
+  }, [supportsLtx25Controls]);
 
   // Back off provider polling from 5s to 20s to reduce API pressure on long jobs.
   const hasPendingJobs = useMemo(
@@ -332,6 +346,8 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
           (mode === 'video_to_video' || mode === 'extend') && sourceVideoUrl.trim()
             ? sourceVideoUrl.trim()
             : undefined,
+        cameraMotion: supportsLtx25Controls ? cameraMotion : null,
+        generateAudio: supportsLtx25Controls ? generateAudio : undefined,
         confirmPotentialCharges,
       });
       setJobs((prev) => [created, ...prev]);
@@ -690,6 +706,51 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
               </select>
             </div>
           </div>
+
+          {supportsLtx25Controls && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label
+                  htmlFor="video-camera-motion"
+                  className="block text-[12px] text-[#6D6682] dark:text-[#8E86A6] mb-1"
+                >
+                  Camera Motion
+                </label>
+                <select
+                  id="video-camera-motion"
+                  value={cameraMotion ?? ''}
+                  onChange={(e) =>
+                    setCameraMotion(e.target.value ? e.target.value as VideoCameraMotion : null)
+                  }
+                  className="w-full rounded-lg bg-[#FAF9FC] dark:bg-[#14111D] border border-[#DBD5E8] dark:border-[#262035] px-3 py-2 text-[13px] text-[#14111D] dark:text-white focus:border-violet-500 focus:outline-none"
+                >
+                  <option value="">Follow prompt</option>
+                  <option value="dolly_in">Dolly in</option>
+                  <option value="dolly_out">Dolly out</option>
+                  <option value="dolly_left">Dolly left</option>
+                  <option value="dolly_right">Dolly right</option>
+                  <option value="jib_up">Jib up</option>
+                  <option value="jib_down">Jib down</option>
+                  <option value="static">Static camera</option>
+                  <option value="focus_shift">Focus shift</option>
+                </select>
+              </div>
+              <label className="flex items-start gap-2.5 rounded-lg border border-[#DBD5E8] dark:border-[#262035] bg-[#FAF9FC] dark:bg-[#14111D] px-3 py-2.5 text-[12px] text-[#514A64] dark:text-[#CFC8E2] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={generateAudio}
+                  onChange={(event) => setGenerateAudio(event.target.checked)}
+                  className="mt-0.5 accent-violet-600"
+                />
+                <span>
+                  <strong className="block text-[#14111D] dark:text-white mb-0.5">
+                    Generate synchronized audio
+                  </strong>
+                  Include native ambient sound and audio with the video.
+                </span>
+              </label>
+            </div>
+          )}
 
           {/* Dynamic Per-Model Duration Selector */}
           {selectedModel && (
