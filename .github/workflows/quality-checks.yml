@@ -31,5 +31,8 @@ jobs:
       - name: Type-check
         run: bun run lint
 
+      - name: Run regression tests
+        run: bun run test
+
       - name: Build production bundle
         run: bun run build
