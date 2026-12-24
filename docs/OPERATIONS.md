@@ -17,6 +17,12 @@ Set the following values in the hosting platform's server-side environment. Do n
 
 Older deployments used a process-generated encryption key when `API_KEY_ENCRYPTION_SECRET` was blank. Such ciphertext cannot be decrypted after the process that created it has restarted. Set the persistent secret before saving new provider keys. Re-enter any provider API keys that were saved by an earlier process without a persistent secret.
 
+## Spreadsheet dependency security
+
+- The project pins SheetJS Community Edition to version 0.20.3 from the official SheetJS CDN tarball. Do not change it back to the public npm registry `xlsx@0.18.5`; the registry package is stale and affected by CVE-2023-30533 (Prototype Pollution) and CVE-2024-22363 (ReDoS).
+- Keep the matching tarball URL and SHA-512 integrity in both `package.json` and `bun.lock`. Update them together when changing SheetJS versions.
+- Spreadsheet extraction disables formula and HTML parsing and caps rows/sheets before returning extracted text. Uploaded workbooks are still untrusted data; never add macro execution or formula evaluation to the import path.
+
 ## Upload handling and storage
 
 - `ATTACHMENTS_STORAGE_DIR`: mount a persistent volume for uploaded documents, images, audio and video. For backward compatibility, the default remains `/tmp/all-ai-uploads`, which is ephemeral on many container platforms. Without a persistent mount, database records can outlive their file bytes after a deployment replacement.
