@@ -168,16 +168,18 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
       note: 'Estimated Hugging Face Inference Provider compute charge; actual billing depends on the routed backend.',
     },
     description:
-      'Unified 5B text/image-to-video open model routed via Hugging Face Inference Providers.',
-    supportedModes: ['text_to_video', 'image_to_video'],
+      'Unified 5B text-to-video model routed through the Hugging Face Inference Providers text-to-video endpoint.',
+    // The current HF Router adapter implements the documented text-to-video task only.
+    // Keep Image-to-Video hidden until an image-input request is verified end to end.
+    supportedModes: ['text_to_video'],
     aspectRatios: ['16:9', '9:16', '1:1'],
-    nativeDurationsSec: [3, 5, 7],
-    durationsSec: [3, 5, 7],
-    maxNativeDurationSec: 7,
-    fps: 16,
+    nativeDurationsSec: [3, 4, 5],
+    durationsSec: [3, 4, 5],
+    maxNativeDurationSec: 5,
+    fps: 24,
     supportsMultiClipStitch: false,
     durationNote:
-      'Synchronous HF serverless response caps frame counts around 121 frames @ 16fps (~7.5s max) to avoid gateway timeouts.',
+      'The Wan2.2-TI2V-5B model card specifies 24fps. The current Inference Providers text-to-video adapter caps requests at 121 frames (about 5 seconds at 24fps).',
     resolutions: ['720p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
