@@ -4,10 +4,80 @@ import * as XLSX from 'xlsx';
 import {
   ALLOWED_FILE_SPECS,
   processUploadedFile,
+  validateZipArchiveBudget,
 } from './processor.ts';
 
 test('uses the patched official SheetJS release', () => {
   assert.equal(XLSX.version, '0.20.3');
+});
+
+function createZipArchiveMetadata(options: {
+  compressedBytes: number;
+  uncompressedBytes: number;
+  entryCount?: number;
+  fileName?: string;
+}): Buffer {
+  const entryCount = options.entryCount ?? 1;
+  const fileName = Buffer.from(options.fileName ?? 'word/document.xml', 'utf8');
+  const entry = Buffer.alloc(46 + fileName.length);
+  entry.writeUInt32LE(0x02014b50, 0);
+  entry.writeUInt16LE(0, 8); // flags
+  entry.writeUInt16LE(8, 10); // DEFLATE
+  entry.writeUInt32LE(options.compressedBytes, 20);
+  entry.writeUInt32LE(options.uncompressedBytes, 24);
+  entry.writeUInt16LE(fileName.length, 28);
+  entry.writeUInt16LE(0, 30); // extra
+  entry.writeUInt16LE(0, 32); // comment
+  fileName.copy(entry, 46);
+
+  const centralDirectory = Buffer.concat(Array.from({ length: entryCount }, () => entry));
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entryCount, 8);
+  eocd.writeUInt16LE(entryCount, 10);
+  eocd.writeUInt32LE(centralDirectory.length, 12);
+  eocd.writeUInt32LE(0, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([centralDirectory, eocd]);
+}
+
+test('accepts normal OOXML ZIP metadata', () => {
+  const archive = createZipArchiveMetadata({
+    compressedBytes: 10_000,
+    uncompressedBytes: 100_000,
+  });
+  assert.equal(validateZipArchiveBudget(archive), null);
+});
+
+test('rejects a ZIP entry with an extreme decompression ratio', () => {
+  const archive = createZipArchiveMetadata({
+    compressedBytes: 10,
+    uncompressedBytes: 1_000_000,
+  });
+  assert.match(validateZipArchiveBudget(archive) ?? '', /excessive compression ratio/);
+});
+
+test('rejects an oversized uncompressed ZIP entry', () => {
+  const archive = createZipArchiveMetadata({
+    compressedBytes: 10_000_000,
+    uncompressedBytes: 60 * 1024 * 1024,
+  });
+  assert.match(validateZipArchiveBudget(archive) ?? '', /50 MB per-entry/);
+});
+
+test('rejects ZIP archives with too many central directory entries', () => {
+  const archive = createZipArchiveMetadata({
+    compressedBytes: 1,
+    uncompressedBytes: 1,
+    entryCount: 2001,
+  });
+  assert.match(validateZipArchiveBudget(archive) ?? '', /too many entries/);
+});
+
+test('rejects truncated ZIP end-of-directory metadata safely', () => {
+  assert.match(validateZipArchiveBudget(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ?? '', /end-of-directory/);
 });
 
 test('parses a small XLSX workbook without evaluating formulas', async () => {
