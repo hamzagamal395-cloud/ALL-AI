@@ -889,6 +889,14 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                     <p className="text-[13px] text-[#4E4762] dark:text-[#ABA4C2] line-clamp-2">
                       {activeJob.prompt}
                     </p>
+                    {activeJob.status === 'succeeded' &&
+                      activeJob.videoUrl &&
+                      !activeJob.hasLocalFile && (
+                        <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                          This video is still hosted by the provider. Its link may expire, so
+                          download a copy while it is available.
+                        </p>
+                      )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
