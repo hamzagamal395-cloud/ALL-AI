@@ -101,7 +101,7 @@ export async function deleteLocalVideo(filename: string | null): Promise<void> {
 export function isSafeRemoteVideoUrl(urlStr: string): boolean {
   try {
     const parsed = new URL(urlStr);
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return false;
 
     // Do not accept IP-literal URLs. This also rejects IPv6, mapped IPv4, and
     // alternative numeric IPv4 forms after URL normalization.
