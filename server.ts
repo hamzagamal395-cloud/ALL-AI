@@ -14,6 +14,7 @@ import {
   VIDEO_MODEL_MAP,
   VIDEO_MODELS,
   getClipPlan,
+  getSupportedVideoDurations,
 } from './src/data/videoCatalog.ts';
 import {
   appendMessage,
@@ -1242,7 +1243,7 @@ const submitVideoSchema = z.object({
   style: z.string().max(80).optional(),
   aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
   durationSec: z.number().int().min(3).max(60).default(5),
-  resolution: z.enum(['480p', '540p', '720p', '1080p']).default('720p'),
+  resolution: z.enum(['480p', '540p', '720p', '1080p', '1440p', '2160p']).default('720p'),
   referenceImageDataUrl: z.string().max(7_000_000).optional(),
   sourceVideoUrl: z.string().url().max(1000).optional(),
   // Explicit, one-request consent. Never persist this as a blanket billing authorization.
@@ -1328,19 +1329,20 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     return;
   }
 
-  if (!spec.durationsSec.includes(data.durationSec)) {
-    res.status(400).json({
-      error: `${spec.name} does not support ${data.durationSec}s. Supported durations: ${spec.durationsSec.map((d) => `${d}s`).join(', ')}.`,
-    });
-    return;
-  }
-
   const effectiveAspect = spec.aspectRatios.includes(data.aspectRatio)
     ? data.aspectRatio
     : spec.aspectRatios[0];
   const effectiveResolution = spec.resolutions.includes(data.resolution)
     ? data.resolution
     : spec.resolutions[0];
+  const supportedDurations = getSupportedVideoDurations(spec, effectiveResolution);
+
+  if (!supportedDurations.includes(data.durationSec)) {
+    res.status(400).json({
+      error: `${spec.name} does not support ${data.durationSec}s at ${effectiveResolution}. Supported durations: ${supportedDurations.map((d) => `${d}s`).join(', ')}.`,
+    });
+    return;
+  }
   const effectivePrompt =
     data.style && !data.prompt.toLowerCase().includes(data.style.toLowerCase())
       ? `${data.prompt} (Style: ${data.style})`
