@@ -210,7 +210,7 @@ export function Dashboard({
           <div className="relative z-10">
             <div className="flex items-center gap-2 text-[12px] text-violet-300 mb-1.5">
               <Compass size={14} />
-              <span>Verifiable Free Tiers</span>
+              <span>Model Pricing & Limits</span>
             </div>
             <h2 className="text-[22px] font-semibold text-white">AI Explorer & Directory</h2>
             <p className="mt-1.5 text-[14px] text-[#CAC3DC] max-w-md">
@@ -326,7 +326,11 @@ export function Dashboard({
               </div>
               <div className="hidden sm:flex items-center gap-3 text-[12px] text-[#665F7A] dark:text-[#968EAD] whitespace-nowrap shrink-0">
                 <span>
-                  {model.pricing === 'completely_free' ? 'Completely Free' : 'Limited Free Tier'}
+                  {model.pricing === 'completely_free'
+                    ? 'Completely Free'
+                    : model.pricing === 'paid_only'
+                      ? 'Paid Only'
+                      : 'Limited Free Tier'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
