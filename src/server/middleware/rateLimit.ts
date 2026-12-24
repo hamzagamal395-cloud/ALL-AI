@@ -29,10 +29,19 @@ export function createRateLimiter(options: {
       lastCleanupAt = now;
     }
 
+    const limit = req.user?.uid ? options.maxAuthenticated : options.maxGuest;
+    if (limit <= 0) {
+      const retryAfterSec = Math.max(1, Math.ceil(options.windowMs / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: `Rate limit reached for ${options.label}. This endpoint is not available to guests.`,
+      });
+      return;
+    }
+
     const key = req.user?.uid
       ? `uid:${req.user.uid}`
       : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
-    const limit = req.user?.uid ? options.maxAuthenticated : options.maxGuest;
 
     let bucket = buckets.get(key);
     if (!bucket) {
