@@ -179,6 +179,7 @@ const saveKeySchema = z.object({
     'replicate',
     'fal',
     'sambanova',
+    'nvidia',
   ]),
   apiKey: z.string().trim().min(8, 'API key appears too short.').max(300, 'API key is too long.'),
   verify: z.boolean().optional(),
