@@ -392,7 +392,7 @@ export function Workspace({
     if (!trimmed || sending) return;
 
     // Auto and multi modes execute only catalog entries explicitly approved for
-    // automatic routing. Manual and Compare may use other providers after one-turn consent.
+    // automatic routing. Manual and Compare require one-turn consent for external API usage.
     const explicitModelIds =
       mode === 'manual'
         ? [selectedModels[0] || 'gemini-helium']
