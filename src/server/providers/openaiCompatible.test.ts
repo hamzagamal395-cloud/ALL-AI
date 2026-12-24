@@ -201,6 +201,7 @@ test('NVIDIA NIM JSON mode waits for a 202 request using NVCF-REQID', async () =
       'https://integrate.api.nvidia.com/v1/status/12345678-1234-4234-8234-123456789abc',
     );
     assert.equal(init?.method, 'GET');
+    assert.equal(new Headers(init?.headers).get('NVCF-POLL-SECONDS'), '5');
     pollCount += 1;
     return new Response(JSON.stringify({
       choices: [{ message: { content: 'Completed after polling.' } }],
