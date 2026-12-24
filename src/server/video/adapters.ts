@@ -177,7 +177,7 @@ export const replicateVideoAdapter: VideoProviderAdapter = {
     } else {
       modelInput['resolution'] = input.resolution;
       modelInput['frames_per_second'] = 16;
-      modelInput['num_frames'] = alignFrames(input.durationSec, 16, 4, 49, 129);
+      modelInput['num_frames'] = alignFrames(input.durationSec, 16, 4, 81, 121);
       if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
         modelInput['image'] = input.referenceImageDataUrl;
       }
@@ -277,28 +277,45 @@ function mapReplicateStatus(s?: string): VideoJobStatus {
 }
 
 // 3. fal.ai Queue Adapter (async submit + poll + result fetch)
+function falLtxVideoSize(aspectRatio: VideoAspectRatio): string {
+  if (aspectRatio === '9:16') return 'portrait_16_9';
+  if (aspectRatio === '1:1') return 'square';
+  return 'landscape_16_9';
+}
+
 export const falVideoAdapter: VideoProviderAdapter = {
   id: 'fal',
 
   async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
-    const isLtx = input.apiModelId.includes('ltx-video');
-    const body: Record<string, unknown> = {
-      prompt: input.prompt,
-      aspect_ratio: input.aspectRatio,
-      resolution: input.resolution,
-    };
-    if (isLtx) {
-      body['frame_rate'] = 24;
-      body['num_frames'] = alignFrames(input.durationSec, 24, 8, 73, 481);
+    const isLtx23 = input.apiModelId.startsWith('fal-ai/ltx-2.3-22b/');
+    const body: Record<string, unknown> = { prompt: input.prompt };
+
+    if (isLtx23) {
+      // Current LTX-2.3 endpoints share frame/size controls but use different
+      // endpoint paths and input fields for text, image, and source-video modes.
+      body['num_frames'] = alignFrames(input.durationSec, 24, 1, 9, 481);
+      body['video_size'] = falLtxVideoSize(input.aspectRatio);
+      body['fps'] = 24;
+      body['generate_audio'] = true;
+      body['use_multiscale'] = true;
+
+      if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
+        body['image_url'] = input.referenceImageDataUrl;
+      }
+      if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
+        body['video_url'] = input.sourceVideoUrl;
+        body['match_video_length'] = false;
+        body['match_input_fps'] = false;
+      }
     } else {
+      // Retain the legacy Wan adapter payload for already submitted jobs / older deployments.
+      body['aspect_ratio'] = input.aspectRatio;
+      body['resolution'] = input.resolution;
       body['frames_per_second'] = 16;
-      body['num_frames'] = alignFrames(input.durationSec, 16, 4, 81, 241);
-    }
-    if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
-      body['image_url'] = input.referenceImageDataUrl;
-    }
-    if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
-      body['video_url'] = input.sourceVideoUrl;
+      body['num_frames'] = alignFrames(input.durationSec, 16, 4, 17, 161);
+      if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
+        body['video_url'] = input.sourceVideoUrl;
+      }
     }
 
     const submitUrl = `https://queue.fal.run/${input.apiModelId}`;
