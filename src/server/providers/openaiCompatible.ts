@@ -11,6 +11,11 @@ interface OpenAiCompatConfig {
   chatUrl: string;
   verifyUrl: string;
   extraHeaders?: Record<string, string>;
+  requestBodyDefaults?: Record<string, unknown>;
+  asyncStatusUrlTemplate?: string;
+  requestTimeoutMs?: number;
+  asyncPollIntervalMs?: number;
+  asyncPollMaxAttempts?: number;
   format: 'openai' | 'cohere_v2';
 }
 
@@ -81,12 +86,40 @@ const PROVIDER_ENDPOINTS: Record<ThirdPartyProviderId, OpenAiCompatConfig> = {
     id: 'nvidia',
     chatUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
     verifyUrl: 'https://integrate.api.nvidia.com/v1/models',
+    // NVIDIA's current Nemotron API reference defaults to SSE; this adapter
+    // consumes JSON, so explicitly request a non-streaming response.
+    requestBodyDefaults: { stream: false },
+    // NIM can return HTTP 202 with NVCF-REQID while inference is pending.
+    asyncStatusUrlTemplate: 'https://integrate.api.nvidia.com/v1/status/{requestId}',
+    requestTimeoutMs: 90_000,
+    asyncPollIntervalMs: 2_000,
+    asyncPollMaxAttempts: 40,
     format: 'openai',
   },
 };
 
 export function isThirdPartyProvider(id: string): id is ThirdPartyProviderId {
   return id in PROVIDER_ENDPOINTS;
+}
+
+async function waitBeforeRetry(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    throw signal.reason ?? new Error('Provider request was aborted.');
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error('Provider request was aborted.'));
+    };
+
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): ProviderAdapter {
@@ -145,32 +178,76 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
         { role: 'user' as const, content: input.prompt },
       ];
 
-      const res = await fetch(cfg.chatUrl, {
+      const timeoutSignal = AbortSignal.timeout(cfg.requestTimeoutMs ?? 30_000);
+      const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
+      let res = await fetch(cfg.chatUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${key}`,
+          Accept: 'application/json',
           ...(cfg.extraHeaders ?? {}),
         },
         body: JSON.stringify({
+          ...(cfg.requestBodyDefaults ?? {}),
           model: input.modelId,
           messages,
         }),
         // All provider destinations are fixed in this module. Do not forward an
         // authenticated model request through an unexpected redirect.
         redirect: 'error',
-        signal: AbortSignal.timeout(30000),
+        signal,
       });
+
+      if (res.status === 202 && cfg.asyncStatusUrlTemplate) {
+        const requestId = res.headers.get('NVCF-REQID');
+        if (!requestId || !/^[0-9a-f-]{36}$/i.test(requestId)) {
+          throw new Error(`${providerId} accepted the request asynchronously but did not return a valid NVCF-REQID.`);
+        }
+
+        let completed = false;
+        for (let attempt = 0; attempt < (cfg.asyncPollMaxAttempts ?? 0); attempt += 1) {
+          await waitBeforeRetry(cfg.asyncPollIntervalMs ?? 2_000, signal);
+          const pollUrl = cfg.asyncStatusUrlTemplate.replace(
+            '{requestId}',
+            encodeURIComponent(requestId),
+          );
+          res = await fetch(pollUrl, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${key}`,
+              Accept: 'application/json',
+            },
+            redirect: 'error',
+            signal,
+          });
+          if (res.status !== 202) {
+            completed = true;
+            break;
+          }
+        }
+
+        if (!completed && res.status === 202) {
+          throw new Error(`${providerId} inference is still pending after the polling window. Retry later; the provider may still be processing the request.`);
+        }
+      }
 
       const latencyMs = Date.now() - started;
 
       if (!res.ok) {
         let detail = `HTTP ${res.status}`;
         try {
-          const errJson = (await res.json()) as { error?: { message?: string } | string; message?: string };
+          const errJson = (await res.json()) as {
+            error?: { message?: string } | string;
+            message?: string;
+            detail?: string;
+            title?: string;
+          };
           if (typeof errJson.error === 'string') detail = errJson.error;
           else if (errJson.error?.message) detail = errJson.error.message;
+          else if (errJson.detail) detail = errJson.detail;
           else if (errJson.message) detail = errJson.message;
+          else if (errJson.title) detail = errJson.title;
         } catch {
           // ignore parse error
         }
