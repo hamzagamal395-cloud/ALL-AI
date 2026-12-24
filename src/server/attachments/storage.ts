@@ -59,6 +59,8 @@ const guestStore = new Map<string, GuestAttachmentEntry>();
 
 export async function ensureUploadsDir(): Promise<void> {
   await fs.mkdir(UPLOADS_BASE_DIR, { recursive: true, mode: 0o700 });
+  // Apply the restrictive mode even when this directory already existed.
+  await fs.chmod(UPLOADS_BASE_DIR, 0o700);
 }
 
 export function resolveSafeUploadPath(storageFilename: string): string {
