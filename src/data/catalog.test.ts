@@ -50,6 +50,15 @@ test('external limited-free and paid providers require a one-turn acknowledgemen
   assert.equal(requiresProviderUsageConfirmation(undefined), false);
 });
 
+test('NVIDIA Nemotron preview endpoint requires consent and is not auto-routed', () => {
+  const model = findModelByApiTarget('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b');
+  assert.equal(model?.id, 'nvidia-nemotron-3.5-lightning');
+  assert.equal(model?.pricing, 'limited_free_tier');
+  assert.equal(model?.availability, 'beta');
+  assert.equal(requiresProviderUsageConfirmation(model), true);
+  assert.equal(isAutoRunAllowedApiTarget('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'), false);
+});
+
 test('SambaCloud free-tier models are discoverable but require explicit per-turn consent', () => {
   const gptOss = findModelByApiTarget('sambanova', 'gpt-oss-120b');
   const gemma = findModelByApiTarget('sambanova', 'gemma-4-31B-it');
