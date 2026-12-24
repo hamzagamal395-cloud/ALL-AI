@@ -104,6 +104,10 @@ test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async ()
     assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Key test-provider-key');
     assert.equal(new Headers(init?.headers).get('X-Fal-Store-IO'), '0');
+    const lifecycle = JSON.parse(
+      new Headers(init?.headers).get('X-Fal-Object-Lifecycle-Preference') || '{}',
+    ) as { expiration_duration_seconds?: number };
+    assert.equal(lifecycle.expiration_duration_seconds, 7 * 24 * 60 * 60);
 
     const body = parseBody(init);
     assert.equal(body.prompt, baseInput.prompt);
@@ -145,7 +149,7 @@ test('fal LTX-2.3 I2V uploads the reference image to its CDN and sends the retur
       assert.equal(init?.method, 'POST');
       assert.equal(new Headers(init?.headers).get('Authorization'), 'Key test-provider-key');
       const lifecycle = JSON.parse(
-        new Headers(init?.headers).get('X-Fal-Object-Lifecycle') || '{}',
+        new Headers(init?.headers).get('X-Fal-Object-Lifecycle-Preference') || '{}',
       ) as { expiration_duration_seconds?: number };
       assert.equal(lifecycle.expiration_duration_seconds, 3600);
 
