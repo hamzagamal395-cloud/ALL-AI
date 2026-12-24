@@ -2,6 +2,17 @@ import type { ProviderId } from './ecosystem.ts';
 
 export type VideoMode = 'text_to_video' | 'image_to_video' | 'video_to_video' | 'extend';
 
+/** Camera movement options supported by the fal.ai LTX-2.5 Fast endpoints. */
+export type VideoCameraMotion =
+  | 'dolly_in'
+  | 'dolly_out'
+  | 'dolly_left'
+  | 'dolly_right'
+  | 'jib_up'
+  | 'jib_down'
+  | 'static'
+  | 'focus_shift';
+
 export type VideoPricingTier =
   | 'completely_free'
   | 'free_credits'
