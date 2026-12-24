@@ -216,6 +216,34 @@ test('NVIDIA NIM JSON mode waits for a 202 request using NVCF-REQID', async () =
   });
 });
 
+test('NVIDIA NIM can poll a 202 response using a JSON requestId body', async () => {
+  let pollCount = 0;
+  await withMockFetch(async (url, init) => {
+    if (url === 'https://integrate.api.nvidia.com/v1/chat/completions') {
+      assert.equal(init?.method, 'POST');
+      return new Response(JSON.stringify({
+        requestId: '12345678-1234-4234-8234-123456789abc',
+      }), { status: 202, headers: { 'content-type': 'application/json' } });
+    }
+    assert.equal(
+      url,
+      'https://integrate.api.nvidia.com/v1/status/12345678-1234-4234-8234-123456789abc',
+    );
+    pollCount += 1;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: 'Body request ID completed.' } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await createThirdPartyAdapter('nvidia').generate({
+      modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+      prompt: 'Use the JSON request ID.',
+      apiKey: 'test-nvidia-key',
+    });
+    assert.equal(result.text, 'Body request ID completed.');
+    assert.equal(pollCount, 1);
+  });
+});
+
 test('NVIDIA NIM rejects asynchronous responses without a valid NVCF request ID', async () => {
   await withMockFetch(async () => new Response('{}', { status: 202 }), async () => {
     await assert.rejects(
