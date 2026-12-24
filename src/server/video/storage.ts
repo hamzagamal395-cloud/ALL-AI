@@ -50,8 +50,11 @@ export function verifySignedMediaToken(jobId: string, userId: number, token: str
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
-async function ensureStorageDir(): Promise<void> {
+export async function ensureVideoStorageDirectory(): Promise<void> {
   await fs.mkdir(STORAGE_DIR, { recursive: true, mode: 0o700 });
+  // mkdir's mode only applies to a newly created directory. Tighten existing
+  // directories as well so upgrades do not retain an older world-readable mode.
+  await fs.chmod(STORAGE_DIR, 0o700);
 }
 
 export function resolveSafeVideoPath(filename: string): string {
@@ -73,7 +76,7 @@ export async function saveVideoBuffer(jobId: string, buffer: Buffer): Promise<st
   if (buffer.byteLength > MAX_VIDEO_BYTES) {
     throw new Error('Generated video exceeds 100 MB temporary storage limit.');
   }
-  await ensureStorageDir();
+  await ensureVideoStorageDirectory();
   const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, '');
   const filename = `${safeId}.mp4`;
   const targetPath = resolveSafeVideoPath(filename);
