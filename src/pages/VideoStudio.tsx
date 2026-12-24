@@ -316,7 +316,6 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
 
   const canSubmit =
     Boolean(selectedModel?.connected) &&
-    !selectedModel?.requiresPaidApproval &&
     Boolean(selectedModel?.providerId) &&
     prompt.trim().length >= 3 &&
     (mode !== 'image_to_video' || Boolean(referenceImage)) &&
@@ -778,7 +777,9 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 ? 'Sign in to Generate Video'
                 : submitting
                   ? 'Submitting job…'
-                  : 'Generate Video'}
+                  : selectedModel?.pricingTier !== 'completely_free'
+                    ? 'Confirm & Generate Video'
+                    : 'Generate Video'}
             </span>
           </button>
         </div>
