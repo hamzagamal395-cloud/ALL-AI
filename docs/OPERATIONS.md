@@ -19,6 +19,7 @@ Older deployments used a process-generated encryption key when `API_KEY_ENCRYPTI
 
 ## Upload handling and storage
 
+- `ATTACHMENTS_STORAGE_DIR`: mount a persistent volume for uploaded documents, images, audio and video. For backward compatibility, the default remains `/tmp/all-ai-uploads`, which is ephemeral on many container platforms. Without a persistent mount, database records can outlive their file bytes after a deployment replacement.
 - Multipart uploads are staged to private disk files rather than buffering every file in Node memory. The server reads and processes one staged file at a time, then removes the staging file.
 - Limits: at most 5 files per request, 20 MB per file, 50 MB combined, 2 form fields, 1 KB per field, 7 multipart parts, and 100 header pairs.
 - Upload rate limit: 10 requests/minute per signed-in user and 4 requests/minute per guest IP. These are process-local limits; use a shared gateway/WAF limiter when deploying multiple server replicas.
