@@ -310,7 +310,7 @@ async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise
         Authorization: `Key ${apiKey}`,
         'Content-Type': 'application/json',
         // Uploaded reference images are public to the model runner but expire after one hour.
-        'X-Fal-Object-Lifecycle': JSON.stringify({
+        'X-Fal-Object-Lifecycle-Preference': JSON.stringify({
           expiration_duration_seconds: 3600,
         }),
       },
@@ -409,6 +409,10 @@ export const falVideoAdapter: VideoProviderAdapter = {
         // Disable fal's 90-day request-history payload storage. CDN media has its own
         // independent expiry policy and is downloaded into our private storage on success.
         'X-Fal-Store-IO': '0',
+        // Give the app up to seven days to archive the generated MP4 locally.
+        'X-Fal-Object-Lifecycle-Preference': JSON.stringify({
+          expiration_duration_seconds: 7 * 24 * 60 * 60,
+        }),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
