@@ -255,7 +255,7 @@ function resolveExecutableTarget(
   }
 
   // Auto and multi-model modes have no per-model billing confirmation UI.
-  // Never let a planner response or stale saved model selection launch a paid-only API.
+  // Only explicitly allowlisted API targets may execute without a per-turn consent prompt.
   if (
     recommendedProviderId &&
     recommendedModelId &&
