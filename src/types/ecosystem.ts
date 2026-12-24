@@ -28,7 +28,8 @@ export type ProviderId =
   | 'together'
   | 'replicate'
   | 'fal'
-  | 'siliconflow';
+  | 'siliconflow'
+  | 'sambanova';
 
 export type ThirdPartyProviderId = Exclude<ProviderId, 'gemini'>;
 
