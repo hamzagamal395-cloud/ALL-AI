@@ -276,6 +276,78 @@ function mapReplicateStatus(s?: string): VideoJobStatus {
   return 'queued';
 }
 
+// Upload a reference image to fal CDN before invoking LTX-2.3 I2V.
+// fal documents CDN URLs as the universal file-input format. The input file receives
+// a one-hour lifecycle so the public CDN URL does not persist indefinitely.
+async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise<string> {
+  const match = /^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!match) {
+    throw new Error('Fal LTX-2.3 requires a valid PNG, JPEG, or WEBP reference image.');
+  }
+
+  const mimeType = match[1];
+  const base64 = match[2];
+  if (!mimeType || !base64) {
+    throw new Error('Reference image data is incomplete.');
+  }
+
+  const imageBuffer = Buffer.from(base64, 'base64');
+  if (imageBuffer.length === 0 || imageBuffer.length > 5 * 1024 * 1024) {
+    throw new Error('Fal reference images must be non-empty and no larger than 5 MB.');
+  }
+
+  // Initiate through fal's REST endpoint (same flow used by the official JS SDK).
+  const initResponse = await fetch(
+    'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Key ${apiKey}`,
+        'Content-Type': 'application/json',
+        // Uploaded reference images are public to the model runner but expire after one hour.
+        'X-Fal-Object-Lifecycle': JSON.stringify({
+          expiration_duration_seconds: 3600,
+        }),
+      },
+      body: JSON.stringify({
+        content_type: mimeType,
+        file_name: `all-ai-reference-${crypto.randomUUID()}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice('image/'.length)}`,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+
+  if (!initResponse.ok) {
+    const detail = await readErrorBody(initResponse);
+    throw new Error(`Fal CDN upload could not be initialized: ${detail.slice(0, 220)}`);
+  }
+
+  const initData = (await initResponse.json()) as {
+    upload_url?: string;
+    file_url?: string;
+  };
+  if (!initData.upload_url || !initData.file_url) {
+    throw new Error('Fal CDN did not return both upload_url and file_url.');
+  }
+
+  // Only send the image bytes to fal's CDN upload host, never to an arbitrary URL.
+  const uploadUrl = assertAllowedHost(initData.upload_url, ['fal.media']);
+  const fileUrl = assertAllowedHost(initData.file_url, ['fal.media']);
+  const uploadResponse = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': mimeType },
+    body: imageBuffer,
+    signal: AbortSignal.timeout(60_000),
+  });
+
+  if (!uploadResponse.ok) {
+    const detail = await readErrorBody(uploadResponse);
+    throw new Error(`Fal CDN image upload failed: ${detail.slice(0, 220)}`);
+  }
+
+  return fileUrl.toString();
+}
+
 // 3. fal.ai Queue Adapter (async submit + poll + result fetch)
 function falLtxVideoSize(aspectRatio: VideoAspectRatio): string {
   if (aspectRatio === '9:16') return 'portrait_16_9';
@@ -300,7 +372,10 @@ export const falVideoAdapter: VideoProviderAdapter = {
       body['use_multiscale'] = true;
 
       if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
-        body['image_url'] = input.referenceImageDataUrl;
+        body['image_url'] = await uploadFalReferenceImage(
+          input.referenceImageDataUrl,
+          input.apiKey,
+        );
       }
       if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
         body['video_url'] = input.sourceVideoUrl;
