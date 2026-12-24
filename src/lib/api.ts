@@ -172,8 +172,8 @@ export async function streamOrchestrateApi(
     prompt: string;
     mode: OrchestrationMode;
     selectedModelIds?: string[];
-    /** One-turn acknowledgement before manually running paid-only models. */
-    confirmPaidModels?: boolean;
+    /** One-turn acknowledgement before manually running external limited-free or paid APIs. */
+    confirmProviderUsage?: boolean;
     conversationId?: string | null;
     attachmentIds?: string[];
     guestTokens?: Record<string, string>;
@@ -259,8 +259,8 @@ export async function runOrchestrate(params: {
   prompt: string;
   mode: OrchestrationMode;
   selectedModelIds?: string[];
-  /** One-turn acknowledgement before manually running paid-only models. */
-  confirmPaidModels?: boolean;
+  /** One-turn acknowledgement before manually running external limited-free or paid APIs. */
+  confirmProviderUsage?: boolean;
   conversationId?: string | null;
   attachmentIds?: string[];
   guestTokens?: Record<string, string>;
