@@ -48,6 +48,7 @@ import {
   uploadAttachmentsApi,
 } from '../lib/api.ts';
 import type {
+  AiModelEntry,
   ChatAttachmentRecord,
   ChatMessageRecord,
   ConversationSummary,
@@ -150,7 +151,7 @@ export function Workspace({
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [clearingConfirm, setClearingConfirm] = useState(false);
   const [usageConfirmation, setUsageConfirmation] = useState<{
-    providerNames: string[];
+    models: AiModelEntry[];
   } | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -396,10 +397,10 @@ export function Workspace({
     abortControllerRef.current?.abort();
   };
 
-  const requestProviderUsageConfirmation = (providerNames: string[]) =>
+  const requestProviderUsageConfirmation = (models: AiModelEntry[]) =>
     new Promise<boolean>((resolve) => {
       usageConfirmationResolverRef.current = resolve;
-      setUsageConfirmation({ providerNames });
+      setUsageConfirmation({ models });
     });
 
   const finishProviderUsageConfirmation = (accepted: boolean) => {
@@ -427,13 +428,12 @@ export function Workspace({
         : mode === 'compare'
           ? selectedModels.slice(0, 3)
           : [];
-    const providerUsageNames = explicitModelIds
+    const providerUsageModels = explicitModelIds
       .map((id) => AI_MODELS.find((model) => model.id === id))
-      .filter((model) => requiresProviderUsageConfirmation(model))
-      .map((model) => model!.name);
+      .filter((model): model is AiModelEntry => requiresProviderUsageConfirmation(model));
     let confirmProviderUsage = false;
-    if (providerUsageNames.length > 0) {
-      const accepted = await requestProviderUsageConfirmation(providerUsageNames);
+    if (providerUsageModels.length > 0) {
+      const accepted = await requestProviderUsageConfirmation(providerUsageModels);
       if (!accepted) return;
       confirmProviderUsage = true;
     }
@@ -1273,10 +1273,18 @@ export function Workspace({
                 Models in this request
               </div>
               <ul className="mt-2 space-y-1.5">
-                {usageConfirmation.providerNames.map((name) => (
-                  <li key={name} className="flex items-center gap-2 text-[13px] text-[#342D44] dark:text-[#DED8EC]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0" />
-                    <span>{name}</span>
+                {usageConfirmation.models.map((model) => (
+                  <li key={model.id} className="flex items-start gap-2.5 text-[13px] text-[#342D44] dark:text-[#DED8EC]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0 mt-1.5" />
+                    <span className="min-w-0">
+                      <strong className="block font-semibold">{model.name}</strong>
+                      <span className="block text-[11px] text-[#817992] dark:text-[#9B93B0]">{model.vendor}</span>
+                      <span className="block mt-1 text-[11px] leading-relaxed text-[#6D6682] dark:text-[#A59DB8]">
+                        {model.freeTierLimits || (model.pricing === 'paid_only'
+                          ? 'This model requires paid API usage.'
+                          : 'Free-tier limits and charges depend on your provider account.')}
+                      </span>
+                    </span>
                   </li>
                 ))}
               </ul>
