@@ -59,6 +59,13 @@ test('NVIDIA Nemotron preview endpoint requires consent and is not auto-routed',
   assert.equal(isAutoRunAllowedApiTarget('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'), false);
 });
 
+test('server-managed Gemini limited-free API models require manual/Compare consent too', () => {
+  const gemini = MODEL_MAP['gemini-helium'];
+  assert.equal(gemini.apiProviderId, 'gemini');
+  assert.equal(gemini.pricing, 'limited_free_tier');
+  assert.equal(requiresProviderUsageConfirmation(gemini), true);
+});
+
 test('SambaCloud free-tier models are discoverable but require explicit per-turn consent', () => {
   const gptOss = findModelByApiTarget('sambanova', 'gpt-oss-120b');
   const gemma = findModelByApiTarget('sambanova', 'gemma-4-31B-it');
