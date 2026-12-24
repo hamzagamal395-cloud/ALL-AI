@@ -215,6 +215,10 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
           } catch {
             requestId = null;
           }
+        } else {
+          // The ID came from headers; the initial 202 body is not needed.
+          // Cancel it to release the fetch connection before polling.
+          await res.body?.cancel().catch(() => {});
         }
         if (!requestId || !/^[0-9a-f-]{36}$/i.test(requestId)) {
           throw new Error(`${providerId} accepted the request asynchronously but did not return a valid NVCF request ID.`);
