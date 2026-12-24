@@ -379,6 +379,94 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
     );
   }
 
+  // ---- CROSS-MODE VIDEO CAPABILITY ROUTING ----
+  // Run this before Manual and Compare so a capability question is answered by
+  // ALL AI's own video router instead of a text-only model or side-by-side chat model.
+  // The video tool only auto-dispatches truly zero-cost hosted providers; any provider
+  // that may consume credits or money is sent to Video Studio for one-time consent.
+  if (geminiReady && attachments.length === 0) {
+    req.onStatus?.('Checking video capabilities…');
+    const videoIntent = await detectVideoIntent(req.prompt);
+    if (videoIntent.intent !== 'none') {
+      req.onStatus?.(
+        videoIntent.intent === 'generate_video'
+          ? 'Routing video request to the safe video workflow…'
+          : 'Checking connected video generation capabilities…',
+      );
+      const videoRes = await runVideoToolFromChat({
+        userPrompt: req.prompt,
+        analysis: videoIntent,
+        userId: req.userId,
+        decryptedKeys,
+      });
+
+      if (videoRes.handled) {
+        const stepId = 'video-tool-1';
+        const step: DelegationStep = {
+          id: stepId,
+          role:
+            videoIntent.intent === 'generate_video'
+              ? 'Video Generation Router'
+              : 'Video Capability Router',
+          categoryId: 'video',
+          task: req.prompt,
+          recommendedModelName: videoRes.executedModelName,
+          recommendedProviderId: videoRes.executedProviderId,
+          executedProviderId: videoRes.executedProviderId,
+          executedModelId: videoRes.executedModelId,
+          executedModelName: videoRes.executedModelName,
+          rationale: videoRes.rationale,
+          substituted: false,
+          status: videoRes.status,
+          latencyMs: videoRes.latencyMs,
+          inputTokensEst: videoRes.inputTokensEst,
+          outputTokensEst: videoRes.outputTokensEst,
+        };
+
+        const outputStatus =
+          videoRes.status === 'completed'
+            ? 'ok'
+            : videoRes.status === 'unconfigured'
+              ? 'unconfigured'
+              : 'error';
+
+        const plan: OrchestrationPlan = {
+          intent:
+            videoIntent.intent === 'generate_video'
+              ? 'Video Generation Routing'
+              : 'Video Capability Check',
+          complexity: 'direct',
+          summary: videoRes.rationale,
+          steps: [step],
+          videoJobId: videoRes.videoJob?.id ?? null,
+          actionLinks: videoRes.actionLinks,
+        };
+        req.onPlan?.(plan);
+        req.onTextDelta?.(videoRes.responseText);
+
+        return {
+          content: videoRes.responseText,
+          plan,
+          outputs: [
+            {
+              stepId,
+              role: step.role,
+              providerId: videoRes.executedProviderId,
+              modelId: videoRes.executedModelId,
+              modelName: videoRes.executedModelName,
+              content: videoRes.responseText,
+              status: outputStatus,
+              latencyMs: videoRes.latencyMs,
+              inputTokensEst: videoRes.inputTokensEst,
+              outputTokensEst: videoRes.outputTokensEst,
+            },
+          ],
+          videoJob: videoRes.videoJob ?? null,
+        };
+      }
+    }
+  }
+
   // ---- MANUAL MODE: send directly to one selected model ----
   if (req.mode === 'manual') {
     const targetId = req.selectedModelIds?.[0] || 'gemini-helium';
@@ -719,86 +807,6 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   }
 
   // ---- AUTO & MULTI-MODEL COLLABORATION MODES ----
-  // Check video tool intent when no raw uploaded files dominate the request
-  if (geminiReady && attachments.length === 0) {
-    req.onStatus?.('Analyzing request intent…');
-    const videoIntent = await detectVideoIntent(req.prompt);
-    if (videoIntent.intent !== 'none') {
-      req.onStatus?.('Routing to Video Generation Tool…');
-      const videoRes = await runVideoToolFromChat({
-        userPrompt: req.prompt,
-        analysis: videoIntent,
-        userId: req.userId,
-        decryptedKeys,
-      });
-
-      if (videoRes.handled) {
-        const stepId = 'video-tool-1';
-        const step: DelegationStep = {
-          id: stepId,
-          role:
-            videoIntent.intent === 'generate_video'
-              ? 'Video Generation Tool'
-              : 'Video Capability Router',
-          categoryId: 'video',
-          task: req.prompt,
-          recommendedModelName: videoRes.executedModelName,
-          recommendedProviderId: videoRes.executedProviderId,
-          executedProviderId: videoRes.executedProviderId,
-          executedModelId: videoRes.executedModelId,
-          executedModelName: videoRes.executedModelName,
-          rationale: videoRes.rationale,
-          substituted: false,
-          status: videoRes.status,
-          latencyMs: videoRes.latencyMs,
-          inputTokensEst: videoRes.inputTokensEst,
-          outputTokensEst: videoRes.outputTokensEst,
-        };
-
-        const outputStatus =
-          videoRes.status === 'completed'
-            ? 'ok'
-            : videoRes.status === 'unconfigured'
-              ? 'unconfigured'
-              : 'error';
-
-        const plan: OrchestrationPlan = {
-          intent:
-            videoIntent.intent === 'generate_video'
-              ? 'Video Generation'
-              : 'Video Capability Check',
-          complexity: 'direct',
-          summary: videoRes.rationale,
-          steps: [step],
-          videoJobId: videoRes.videoJob?.id ?? null,
-          actionLinks: videoRes.actionLinks,
-        };
-        req.onPlan?.(plan);
-        req.onTextDelta?.(videoRes.responseText);
-
-        return {
-          content: videoRes.responseText,
-          plan,
-          outputs: [
-            {
-              stepId,
-              role: step.role,
-              providerId: videoRes.executedProviderId,
-              modelId: videoRes.executedModelId,
-              modelName: videoRes.executedModelName,
-              content: videoRes.responseText,
-              status: outputStatus,
-              latencyMs: videoRes.latencyMs,
-              inputTokensEst: videoRes.inputTokensEst,
-              outputTokensEst: videoRes.outputTokensEst,
-            },
-          ],
-          videoJob: videoRes.videoJob ?? null,
-        };
-      }
-    }
-  }
-
   req.onStatus?.(
     attachments.length > 0
       ? `Analyzing ${attachments.length} attached file${attachments.length === 1 ? '' : 's'} & planning…`
