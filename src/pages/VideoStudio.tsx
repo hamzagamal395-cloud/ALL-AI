@@ -133,19 +133,20 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
   );
 
   const selectedModel = useMemo(
-    () => models.find((m) => m.id === selectedModelId) ?? modelsForMode[0] ?? models[0] ?? null,
-    [models, modelsForMode, selectedModelId],
+    () => modelsForMode.find((m) => m.id === selectedModelId) ?? modelsForMode[0] ?? null,
+    [modelsForMode, selectedModelId],
   );
 
   useEffect(() => {
-    if (selectedModel && !selectedModel.supportedModes.includes(mode) && modelsForMode.length > 0) {
-      const preferred =
-        modelsForMode.find((m) => m.connected) ??
-        modelsForMode.find((m) => !m.requiresPaidApproval && m.providerId) ??
-        modelsForMode[0];
-      setSelectedModelId(preferred.id);
+    if (modelsForMode.length === 0 || modelsForMode.some((m) => m.id === selectedModelId)) {
+      return;
     }
-  }, [mode, modelsForMode, selectedModel]);
+    const preferred =
+      modelsForMode.find((m) => m.connected) ??
+      modelsForMode.find((m) => m.providerId) ??
+      modelsForMode[0];
+    setSelectedModelId(preferred.id);
+  }, [mode, modelsForMode, selectedModelId]);
 
   // Clamp settings to selected model's real supported values
   useEffect(() => {
@@ -261,8 +262,16 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
       setError('Please enter a prompt describing the video you want to create.');
       return;
     }
+    if (!selectedModel.supportedModes.includes(mode)) {
+      setError('No available video model supports this generation mode yet.');
+      return;
+    }
     if (mode === 'image_to_video' && !referenceImage) {
       setError('Please upload a reference image for Image-to-Video generation.');
+      return;
+    }
+    if ((mode === 'video_to_video' || mode === 'extend') && !sourceVideoUrl.trim()) {
+      setError('Enter a source video HTTPS URL for this generation mode.');
       return;
     }
 
@@ -319,8 +328,10 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
   const canSubmit =
     Boolean(selectedModel?.connected) &&
     Boolean(selectedModel?.providerId) &&
+    Boolean(selectedModel?.supportedModes.includes(mode)) &&
     prompt.trim().length >= 3 &&
     (mode !== 'image_to_video' || Boolean(referenceImage)) &&
+    ((mode !== 'video_to_video' && mode !== 'extend') || Boolean(sourceVideoUrl.trim())) &&
     (selectedModel?.pricingTier === 'completely_free' || confirmPotentialCharges);
 
   return (
@@ -350,11 +361,17 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
         {MODE_TABS.map((t) => (
           <button
             key={t.id}
+            disabled={models.length > 0 && !models.some((m) => m.supportedModes.includes(t.id))}
+            title={
+              models.length > 0 && !models.some((m) => m.supportedModes.includes(t.id))
+                ? 'No configured integration currently supports this mode.'
+                : undefined
+            }
             onClick={() => {
               setMode(t.id);
               setError(null);
             }}
-            className={`px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
               mode === t.id
                 ? 'bg-[#FFFFFF] dark:bg-violet-600 text-[#14111D] dark:text-white shadow-xs'
                 : 'text-[#5A536F] dark:text-[#9D95B4] hover:text-[#14111D] dark:hover:text-white'
@@ -510,7 +527,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 htmlFor="source-video-url"
                 className="text-[13px] font-semibold text-[#14111D] dark:text-white"
               >
-                Source Video URL (HTTPS)
+                Source Video URL (HTTPS) · required
               </label>
               <input
                 id="source-video-url"
