@@ -1,4 +1,10 @@
-import { AI_MODELS, MODEL_MAP, isPaidOnlyApiTarget } from '../data/catalog.ts';
+import {
+  AI_MODELS,
+  MODEL_MAP,
+  findModelByApiTarget,
+  isAutoRunAllowedApiTarget,
+  requiresProviderUsageConfirmation,
+} from '../data/catalog.ts';
 import type {
   CategoryId,
   ChatAttachmentKind,
@@ -70,7 +76,7 @@ const PLANNER_SCHEMA = {
 };
 
 const TEXT_CATALOG_SUMMARY = AI_MODELS.filter(
-  (m) => m.supportsTextChat && m.pricing !== 'paid_only' && m.availability === 'operational',
+  (m) => m.supportsTextChat && m.autoRunAllowed === true && m.availability === 'operational',
 )
   .map((m) => `- ${m.id}: ${m.name} (${m.vendor}, category: ${m.categoryId}, provider: ${m.apiProviderId ?? 'web_only'})`)
   .join('\n');
@@ -92,7 +98,7 @@ export interface OrchestrateRequest {
   prompt: string;
   mode: OrchestrationMode;
   selectedModelIds?: string[];
-  confirmPaidModels?: boolean;
+  confirmProviderUsage?: boolean;
   history?: ProviderMessage[];
   userId?: number;
   attachments?: ResolvedAttachmentInput[];
@@ -250,24 +256,24 @@ function resolveExecutableTarget(
 
   // Auto and multi-model modes have no per-model billing confirmation UI.
   // Never let a planner response or stale saved model selection launch a paid-only API.
-  if (isPaidOnlyApiTarget(recommendedProviderId, recommendedModelId)) {
-    const catalogEntry = AI_MODELS.find(
-      (model) =>
-        model.apiProviderId === recommendedProviderId &&
-        model.apiModelId === recommendedModelId,
-    );
+  if (
+    recommendedProviderId &&
+    recommendedModelId &&
+    !isAutoRunAllowedApiTarget(recommendedProviderId, recommendedModelId)
+  ) {
+    const catalogEntry = findModelByApiTarget(recommendedProviderId, recommendedModelId);
     if (!geminiReady) {
       throw new Error(
-        `${catalogEntry?.name ?? recommendedName} is paid-only and automatic orchestration cannot approve charges. Select it manually to confirm paid usage.`,
+        `${catalogEntry?.name ?? recommendedName} is not approved for automatic execution. Select it manually to review the provider's free-tier limits and approve potential charges.`,
       );
     }
     return {
       canRunDirectly: true,
       providerId: 'gemini',
       modelId: 'gemini-helium',
-      modelName: 'Gemini Helium (Paid Model Safety Fallback)',
+      modelName: 'Gemini Helium (Automatic Routing Safety Fallback)',
       substituted: true,
-      substitutionNote: `${catalogEntry?.name ?? recommendedName} is marked paid-only. Automatic orchestration does not incur charges; Gemini Helium handled this task instead.`,
+      substitutionNote: `${catalogEntry?.name ?? recommendedName} is not approved for automatic execution. Gemini Helium handled this task instead; no external provider was called.`,
     };
   }
 
@@ -497,9 +503,9 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   if (req.mode === 'manual') {
     const targetId = req.selectedModelIds?.[0] || 'gemini-helium';
     const entry = MODEL_MAP[targetId] ?? MODEL_MAP['gemini-helium'];
-    if (entry.pricing === 'paid_only' && !req.confirmPaidModels) {
+    if (requiresProviderUsageConfirmation(entry) && !req.confirmProviderUsage) {
       throw new Error(
-        `${entry.name} is a paid-only API model. Confirm paid usage in the workspace before sending this request.`,
+        `${entry.name} uses an external limited-free or paid API. Review its free-tier limits and current plan, then confirm potential provider charges in the workspace before sending.`,
       );
     }
 
@@ -642,12 +648,12 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
     const requested = (req.selectedModelIds ?? []).filter(Boolean).slice(0, 3);
     const targetIds =
       requested.length >= 2 ? requested : ['gemini-helium', 'gemini-3.5-flash-lite'];
-    const paidTargets = targetIds
+    const providerUsageTargets = targetIds
       .map((id) => MODEL_MAP[id])
-      .filter((entry) => entry?.pricing === 'paid_only');
-    if (paidTargets.length > 0 && !req.confirmPaidModels) {
+      .filter((entry) => requiresProviderUsageConfirmation(entry));
+    if (providerUsageTargets.length > 0 && !req.confirmProviderUsage) {
       throw new Error(
-        `This comparison includes paid-only models: ${paidTargets.map((entry) => entry.name).join(', ')}. Confirm paid usage in the workspace before sending.`,
+        `This comparison includes external models with limited-free or paid API usage: ${providerUsageTargets.map((entry) => entry.name).join(', ')}. Review their provider limits and confirm potential charges before sending.`,
       );
     }
 
