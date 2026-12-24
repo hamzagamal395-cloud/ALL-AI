@@ -100,7 +100,7 @@ test('Replicate Wan 2.2 I2V includes the uploaded reference image and valid fram
   });
 });
 
-test('fal LTX-2.5 Fast T2V sends current duration, resolution, aspect and audio fields', async () => {
+test('fal LTX-2.5 Fast T2V sends camera motion and audio settings with the current schema', async () => {
   await withMockFetch(async (url, init) => {
     assert.equal(url, 'https://queue.fal.run/lightricks/ltx-2.5/text-to-video/fast');
     assert.equal(init?.redirect, 'error');
@@ -117,7 +117,8 @@ test('fal LTX-2.5 Fast T2V sends current duration, resolution, aspect and audio 
     assert.equal(body.resolution, '720p');
     assert.equal(body.aspect_ratio, '16:9');
     assert.equal(body.fps, 25);
-    assert.equal(body.generate_audio, true);
+    assert.equal(body.camera_motion, 'dolly_in');
+    assert.equal(body.generate_audio, false);
     assert.equal('num_frames' in body, false);
     assert.equal('video_size' in body, false);
     assert.equal('use_multiscale' in body, false);
@@ -131,6 +132,8 @@ test('fal LTX-2.5 Fast T2V sends current duration, resolution, aspect and audio 
       ...baseInput,
       apiModelId: 'lightricks/ltx-2.5/text-to-video/fast',
       durationSec: 10,
+      cameraMotion: 'dolly_in',
+      generateAudio: false,
     });
     assert.equal(result.externalJobId, 'fal-t2v');
     assert.equal(result.status, 'queued');
