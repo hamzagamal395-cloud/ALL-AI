@@ -1,4 +1,4 @@
-import type { AiCategory, AiModelEntry, ProviderMeta } from '../types/ecosystem.ts';
+import type { AiCategory, AiModelEntry, ProviderMeta, ProviderId } from '../types/ecosystem.ts';
 
 export const AI_CATEGORIES: AiCategory[] = [
   {
@@ -1234,3 +1234,22 @@ export const CATEGORY_MAP = Object.fromEntries(
 export const MODEL_MAP = Object.fromEntries(
   AI_MODELS.map((m) => [m.id, m]),
 ) as Record<string, AiModelEntry>;
+
+/** Resolve an API model ID back to its catalog entry for billing and routing guards. */
+export function findModelByApiTarget(
+  providerId: ProviderId | null,
+  apiModelId: string | undefined,
+): AiModelEntry | undefined {
+  if (!providerId || !apiModelId) return undefined;
+  return AI_MODELS.find(
+    (model) => model.apiProviderId === providerId && model.apiModelId === apiModelId,
+  );
+}
+
+/** True when an API model must never be selected by automatic orchestration. */
+export function isPaidOnlyApiTarget(
+  providerId: ProviderId | null,
+  apiModelId: string | undefined,
+): boolean {
+  return findModelByApiTarget(providerId, apiModelId)?.pricing === 'paid_only';
+}
