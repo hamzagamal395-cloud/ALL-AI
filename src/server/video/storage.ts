@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isIP } from 'node:net';
+import { lookup } from 'node:dns/promises';
 
 const STORAGE_DIR = path.resolve('/tmp', 'all-ai-videos');
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB cap
@@ -114,6 +115,88 @@ export function isSafeRemoteVideoUrl(urlStr: string): boolean {
     }
 
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reject non-public IP ranges before using a URL as an outbound media source.
+ * This is defense in depth for hostnames that resolve to loopback, private,
+ * link-local, carrier-grade NAT, documentation, multicast or reserved ranges.
+ */
+export function isPublicIpAddress(address: string): boolean {
+  const family = isIP(address);
+
+  if (family === 4) {
+    const octets = address.split('.').map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return false;
+    }
+    const [a, b, c] = octets;
+    if (a === undefined || b === undefined || c === undefined) return false;
+
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 0 && c === 0) ||
+      (a === 192 && b === 0 && c === 2) ||
+      (a === 192 && b === 88 && c === 99) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (family === 6) {
+    const normalized = address.toLowerCase();
+    if (normalized.startsWith('::ffff:')) {
+      const mappedIpv4 = normalized.slice('::ffff:'.length);
+      return isPublicIpAddress(mappedIpv4);
+    }
+    if (
+      normalized === '::' ||
+      normalized === '::1' ||
+      normalized.startsWith('fc') ||
+      normalized.startsWith('fd') ||
+      /^fe[89ab]/.test(normalized) ||
+      normalized.startsWith('ff') ||
+      normalized.startsWith('2001:db8:') ||
+      normalized.startsWith('2001:10:') ||
+      normalized.startsWith('2001:20:')
+    ) {
+      return false;
+    }
+
+    // Global unicast allocations live in 2000::/3. Reject other special-purpose
+    // IPv6 ranges rather than trying to enumerate every IANA reservation.
+    const firstGroup = normalized.split(':')[0] ?? '';
+    return firstGroup.startsWith('2') || firstGroup.startsWith('3');
+  }
+
+  return false;
+}
+
+/**
+ * Resolve the host and reject the URL if any returned A/AAAA address is not public.
+ * Call this before following redirects or passing a user-supplied source URL upstream.
+ */
+export async function isSafeRemoteVideoUrlResolved(urlStr: string): Promise<boolean> {
+  if (!isSafeRemoteVideoUrl(urlStr)) return false;
+
+  try {
+    const hostname = new URL(urlStr).hostname.replace(/^\\[/, '').replace(/\\]$/, '');
+    const addresses = await lookup(hostname, { all: true, verbatim: true });
+    return addresses.length > 0 && addresses.every((entry) => isPublicIpAddress(entry.address));
   } catch {
     return false;
   }
