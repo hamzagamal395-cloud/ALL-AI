@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createThirdPartyAdapter } from './openaiCompatible.ts';
+
+async function withMockFetch<T>(
+  handler: (url: string, init?: RequestInit) => Promise<Response>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+    return handler(url, init);
+  }) as typeof fetch;
+
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+test('provider key verification uses a fixed HTTPS endpoint and rejects redirects', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.groq.com/openai/v1/models');
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-provider-key');
+    return new Response('{}', { status: 200 });
+  }, async () => {
+    const result = await createThirdPartyAdapter('groq').verifyKey!('test-provider-key');
+    assert.deepEqual(result, { valid: true });
+  });
+});
+
+test('provider chat sends credentials only to the fixed endpoint and rejects redirects', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(init?.method, 'POST');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-provider-key');
+
+    const body = JSON.parse(String(init?.body)) as {
+      model: string;
+      messages: { role: string; content: string }[];
+    };
+    assert.equal(body.model, 'openai/gpt-oss-120b');
+    assert.deepEqual(body.messages, [
+      { role: 'system', content: 'Be concise.' },
+      { role: 'user', content: 'Hello' },
+    ]);
+
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: 'Hello back.' } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await createThirdPartyAdapter('groq').generate({
+      modelId: 'openai/gpt-oss-120b',
+      systemInstruction: 'Be concise.',
+      prompt: 'Hello',
+      apiKey: 'test-provider-key',
+    });
+    assert.equal(result.text, 'Hello back.');
+    assert.equal(result.providerId, 'groq');
+  });
+});
+
+test('Cohere v2 responses are parsed without changing the redirect policy', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.cohere.com/v2/chat');
+    assert.equal(init?.redirect, 'error');
+    return new Response(JSON.stringify({
+      message: { content: [{ type: 'text', text: 'Cohere response.' }] },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await createThirdPartyAdapter('cohere').generate({
+      modelId: 'command-a-03-2025',
+      prompt: 'Explain the result.',
+      apiKey: 'test-provider-key',
+    });
+    assert.equal(result.text, 'Cohere response.');
+  });
+});
+
+test('short provider API keys are rejected before network access', async () => {
+  let fetchCalled = false;
+  await withMockFetch(async () => {
+    fetchCalled = true;
+    return new Response('{}', { status: 200 });
+  }, async () => {
+    const result = await createThirdPartyAdapter('groq').verifyKey!('short');
+    assert.equal(result.valid, false);
+  });
+  assert.equal(fetchCalled, false);
+});
