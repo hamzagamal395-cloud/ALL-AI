@@ -8,11 +8,32 @@ const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const GUEST_TTL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_GUEST_ATTACHMENTS = 100;
 
-// Runtime secret derived from env or ephemeral CSPRNG fallback
-const SIGNING_SECRET =
-  process.env['ATTACHMENT_SIGNING_SECRET']?.trim() ||
-  process.env['ENCRYPTION_SECRET']?.trim() ||
-  crypto.randomBytes(32).toString('hex');
+function getAttachmentSigningSecret(): string {
+  const configured =
+    process.env['ATTACHMENT_SIGNING_SECRET']?.trim() ||
+    process.env['API_KEY_ENCRYPTION_SECRET']?.trim() ||
+    process.env['ENCRYPTION_SECRET']?.trim();
+
+  if (configured) {
+    if (configured.length < 32) {
+      throw new Error(
+        'Attachment signing secrets must contain at least 32 characters.',
+      );
+    }
+    return crypto.createHash('sha256').update(`attachment:${configured}`, 'utf8').digest('hex');
+  }
+
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error(
+      'Set ATTACHMENT_SIGNING_SECRET or API_KEY_ENCRYPTION_SECRET in production to sign private attachment URLs.',
+    );
+  }
+
+  return crypto.randomBytes(32).toString('hex');
+}
+
+// Stable in production so stored attachment preview/download links remain valid across restarts.
+const SIGNING_SECRET = getAttachmentSigningSecret();
 
 export interface GuestAttachmentEntry {
   id: string;
