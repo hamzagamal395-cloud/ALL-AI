@@ -74,6 +74,8 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [durationSec, setDurationSec] = useState<number>(5);
   const [resolution, setResolution] = useState<VideoResolution>('720p');
+  // Consent is per generation only; changing model/settings requires a fresh acknowledgement.
+  const [confirmPotentialCharges, setConfirmPotentialCharges] = useState(false);
 
   const [referenceImage, setReferenceImage] = useState<string | null>(null);
   const [referenceImageName, setReferenceImageName] = useState<string | null>(null);
@@ -158,6 +160,10 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
       setResolution(selectedModel.resolutions[0]);
     }
   }, [selectedModel, aspectRatio, durationSec, resolution]);
+
+  useEffect(() => {
+    setConfirmPotentialCharges(false);
+  }, [selectedModelId, mode, durationSec, resolution]);
 
   // Poll any active queued/processing jobs every 4 seconds
   const hasPendingJobs = useMemo(
@@ -276,6 +282,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
           (mode === 'video_to_video' || mode === 'extend') && sourceVideoUrl.trim()
             ? sourceVideoUrl.trim()
             : undefined,
+        confirmPotentialCharges,
       });
       setJobs((prev) => [created, ...prev]);
       setActiveJobId(created.id);
@@ -312,7 +319,8 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
     !selectedModel?.requiresPaidApproval &&
     Boolean(selectedModel?.providerId) &&
     prompt.trim().length >= 3 &&
-    (mode !== 'image_to_video' || Boolean(referenceImage));
+    (mode !== 'image_to_video' || Boolean(referenceImage)) &&
+    (selectedModel?.pricingTier === 'completely_free' || confirmPotentialCharges);
 
   return (
     <div className="max-w-[1320px] mx-auto px-5 lg:px-8 py-8 space-y-8">
@@ -689,6 +697,27 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 {selectedCost.breakdown}
               </div>
             </div>
+          )}
+
+          {/* Per-generation spending consent: trial credits and "free" promotions can expire. */}
+          {selectedModel && selectedModel.pricingTier !== 'completely_free' && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/8 p-3.5 text-[12px] text-amber-900 dark:text-amber-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmPotentialCharges}
+                onChange={(event) => setConfirmPotentialCharges(event.target.checked)}
+                className="mt-0.5 accent-violet-600"
+              />
+              <span className="leading-relaxed">
+                <strong className="block mb-0.5">Confirm this generation may consume credits or cost money</strong>
+                {selectedModel.pricingTier === 'free_credits'
+                  ? 'This provider may offer promotional credits, but can charge after those credits run out. Check the provider balance and pricing before submitting.'
+                  : selectedModel.pricingTier === 'limited_free_tier'
+                    ? 'A limited trial may not cover this request. The provider may charge your account or require prepaid balance.'
+                    : 'This model is marked paid-only. Submitting this job may incur provider charges.'}
+                {' '}This approval applies only to this single generation.
+              </span>
+            </label>
           )}
 
           {/* Honest Action State */}
