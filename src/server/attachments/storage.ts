@@ -8,7 +8,11 @@ const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const GUEST_TTL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_GUEST_ATTACHMENTS = 100;
 
+let signingSecret: string | null = null;
+
 function getAttachmentSigningSecret(): string {
+  if (signingSecret) return signingSecret;
+
   const configured =
     process.env['ATTACHMENT_SIGNING_SECRET']?.trim() ||
     process.env['API_KEY_ENCRYPTION_SECRET']?.trim() ||
@@ -20,7 +24,8 @@ function getAttachmentSigningSecret(): string {
         'Attachment signing secrets must contain at least 32 characters.',
       );
     }
-    return crypto.createHash('sha256').update(`attachment:${configured}`, 'utf8').digest('hex');
+    signingSecret = crypto.createHash('sha256').update(`attachment:${configured}`, 'utf8').digest('hex');
+    return signingSecret;
   }
 
   if (process.env['NODE_ENV'] === 'production') {
@@ -29,11 +34,9 @@ function getAttachmentSigningSecret(): string {
     );
   }
 
-  return crypto.randomBytes(32).toString('hex');
+  signingSecret = crypto.randomBytes(32).toString('hex');
+  return signingSecret;
 }
-
-// Stable in production so stored attachment preview/download links remain valid across restarts.
-const SIGNING_SECRET = getAttachmentSigningSecret();
 
 export interface GuestAttachmentEntry {
   id: string;
@@ -99,7 +102,7 @@ export async function deleteUploadFile(storageFilename: string | null | undefine
 export function createAttachmentAccessToken(attachmentId: string, ownerKey: string): string {
   const exp = Date.now() + TOKEN_TTL_MS;
   const payload = `${attachmentId}:${ownerKey}:${exp}`;
-  const sig = crypto.createHmac('sha256', SIGNING_SECRET).update(payload).digest('base64url');
+  const sig = crypto.createHmac('sha256', getAttachmentSigningSecret()).update(payload).digest('base64url');
   return `${exp}.${sig}`;
 }
 
@@ -114,7 +117,7 @@ export function verifyAttachmentAccessToken(
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || Date.now() > exp) return false;
   const payload = `${attachmentId}:${ownerKey}:${expStr}`;
-  const expected = crypto.createHmac('sha256', SIGNING_SECRET).update(payload).digest('base64url');
+  const expected = crypto.createHmac('sha256', getAttachmentSigningSecret()).update(payload).digest('base64url');
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expected);
   if (sigBuf.length !== expBuf.length) return false;
