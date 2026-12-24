@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { VideoJobStatus } from '../../types/video.ts';
-import { isSafeRemoteVideoUrl, readResponseBufferLimited } from './storage.ts';
+import { isSafeRemoteVideoUrlResolved, readResponseBufferLimited } from './storage.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -80,7 +80,7 @@ async function downloadSafeClip(urlStr: string, targetPath: string): Promise<voi
 
   // Manually follow up to 3 HTTPS redirects, validating every hop to block private/loopback targets
   for (let hop = 0; hop <= 3; hop++) {
-    if (!isSafeRemoteVideoUrl(currentUrl)) {
+    if (!(await isSafeRemoteVideoUrlResolved(currentUrl))) {
       throw new Error('Blocked unsafe remote video URL during clip download.');
     }
     res = await fetch(currentUrl, {
