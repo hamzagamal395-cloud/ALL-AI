@@ -446,16 +446,16 @@ CRITICAL FACTS about this platform right now:
     handled: true,
     responseText: statusReport.text,
     rationale:
-      connectedVideoProviders.length > 0
-        ? `Video capability check — live connected providers: ${connectedNames}.`
-        : 'Video tool detected request; awaiting a connected video provider key or approval for paid Gemini Omni Flash.',
+      chatSafeVideoProviders.length > 0
+        ? `Video capability check — zero-cost hosted providers available in chat: ${chatSafeVideoProviders.map((m) => `${m.name} (${m.providerId})`).join(', ')}.`
+        : `Video request detected. Connected video providers: ${connectedNames}. These providers may consume credits or incur charges, so launch them from Video Studio with one-time per-generation confirmation.`,
     executedModelId: statusReport.modelId,
     executedModelName: 'Central AI Video Router',
     executedProviderId: 'gemini',
     latencyMs: Date.now() - started,
     inputTokensEst: statusReport.inputTokensEst,
     outputTokensEst: statusReport.outputTokensEst,
-    status: connectedVideoProviders.length > 0 ? 'completed' : 'unconfigured',
+    status: chatSafeVideoProviders.length > 0 ? 'completed' : 'unconfigured',
     actionLinks: [
       { label: 'Open Video Studio', target: 'video' },
       { label: 'Connect Video Provider Key', target: 'settings' },
