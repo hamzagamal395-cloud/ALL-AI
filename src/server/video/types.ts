@@ -1,5 +1,6 @@
 import type {
   VideoAspectRatio,
+  VideoCameraMotion,
   VideoJobStatus,
   VideoMode,
   VideoResolution,
@@ -15,6 +16,8 @@ export interface VideoSubmitInput {
   resolution: VideoResolution;
   referenceImageDataUrl?: string;
   sourceVideoUrl?: string;
+  cameraMotion?: VideoCameraMotion | null;
+  generateAudio?: boolean;
 }
 
 export interface VideoSubmitOutput {
