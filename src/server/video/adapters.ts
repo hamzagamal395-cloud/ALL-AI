@@ -407,7 +407,8 @@ export const falVideoAdapter: VideoProviderAdapter = {
       body['resolution'] = input.resolution;
       body['aspect_ratio'] = input.aspectRatio;
       body['fps'] = 25;
-      body['generate_audio'] = true;
+      if (input.cameraMotion) body['camera_motion'] = input.cameraMotion;
+      body['generate_audio'] = input.generateAudio ?? true;
     } else if (isLtx23) {
       // Retain the legacy LTX-2.3 V2V path for existing model selections/jobs.
       body['num_frames'] = alignFrames(input.durationSec, 24, 1, 9, 481);
