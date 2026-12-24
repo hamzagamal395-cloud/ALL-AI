@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   findModelByApiTarget,
+  isAutoRunAllowedApiTarget,
   isPaidOnlyApiTarget,
+  requiresProviderUsageConfirmation,
 } from './catalog.ts';
 
 test('resolves a provider API model to the correct catalog pricing entry', () => {
@@ -24,6 +26,28 @@ test('requires provider identity and exact API ID for paid-only detection', () =
   assert.equal(isPaidOnlyApiTarget(null, 'mistral-small-2603'), false);
   assert.equal(isPaidOnlyApiTarget('groq', 'mistral-small-2603'), false);
   assert.equal(isPaidOnlyApiTarget('mistral', 'mistral-small-2603'), true);
+});
+
+test('only explicitly approved API targets can be selected by automatic routing', () => {
+  assert.equal(isAutoRunAllowedApiTarget('gemini', 'gemini-helium'), true);
+  assert.equal(isAutoRunAllowedApiTarget('gemini', 'gemini-3.5-flash-lite'), true);
+  assert.equal(isAutoRunAllowedApiTarget('openrouter', 'openrouter/free'), true);
+  assert.equal(isAutoRunAllowedApiTarget('groq', 'openai/gpt-oss-120b'), false);
+  assert.equal(isAutoRunAllowedApiTarget('mistral', 'mistral-small-2603'), false);
+  assert.equal(isAutoRunAllowedApiTarget('together', 'deepseek-ai/DeepSeek-V4.1-Flash-1214'), false);
+});
+
+test('external limited-free and paid providers require a one-turn acknowledgement', () => {
+  const groq = findModelByApiTarget('groq', 'openai/gpt-oss-120b');
+  const openrouter = findModelByApiTarget('openrouter', 'openrouter/free');
+  const mistral = findModelByApiTarget('mistral', 'mistral-small-2603');
+  const gemini = findModelByApiTarget('gemini', 'gemini-helium');
+
+  assert.equal(requiresProviderUsageConfirmation(groq), true);
+  assert.equal(requiresProviderUsageConfirmation(openrouter), true);
+  assert.equal(requiresProviderUsageConfirmation(mistral), true);
+  assert.equal(requiresProviderUsageConfirmation(gemini), false);
+  assert.equal(requiresProviderUsageConfirmation(undefined), false);
 });
 
 test('legacy website-only catalog entries cannot be identified as runnable API models', () => {
