@@ -29,7 +29,8 @@ export type ProviderId =
   | 'replicate'
   | 'fal'
   | 'siliconflow'
-  | 'sambanova';
+  | 'sambanova'
+  | 'nvidia';
 
 export type ThirdPartyProviderId = Exclude<ProviderId, 'gemini'>;
 
