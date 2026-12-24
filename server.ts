@@ -55,11 +55,13 @@ import {
 import {
   deleteGuestAttachment,
   deleteUploadFile,
+  ensureUploadsDir,
   getGuestAttachment,
   resolveSafeUploadPath,
   saveGuestAttachment,
   saveUploadBuffer,
   serializeAttachmentRecord,
+  UPLOADS_BASE_DIR,
   verifyAttachmentAccessToken,
 } from './src/server/attachments/storage.ts';
 import { encryptSecret, maskSecretHint } from './src/server/crypto.ts';
@@ -264,7 +266,18 @@ const uploadLimiter = createRateLimiter({
 });
 
 const uploadMiddleware = multer({
-  storage: multer.memoryStorage(),
+  // Stream incoming uploads to private temporary files rather than retaining all
+  // uploaded buffers in Node memory while the multipart request is parsed.
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) => {
+      ensureUploadsDir()
+        .then(() => callback(null, UPLOADS_BASE_DIR))
+        .catch((error: Error) => callback(error, UPLOADS_BASE_DIR));
+    },
+    filename: (_req, _file, callback) => {
+      callback(null, `${crypto.randomUUID()}.upload`);
+    },
+  }),
   limits: MULTIPART_LIMITS,
 });
 
@@ -374,6 +387,9 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
       files.map((file) => file.size),
     );
     if (batchValidationError) {
+      await Promise.all(
+        files.map((file) => fs.promises.unlink(file.path).catch(() => {})),
+      );
       res.status(413).json({ error: batchValidationError });
       return;
     }
@@ -392,17 +408,21 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
     const errors: string[] = [];
 
     for (const file of files) {
-      const check = validateIncomingFile(file.originalname, file.buffer);
-      if (!check.ok) {
-        errors.push(check.error);
-        continue;
-      }
-
-      const { spec, safeName } = check;
       let storageFilename: string | null = null;
+      let safeName = file.originalname;
       try {
-        storageFilename = await saveUploadBuffer(spec.extension, file.buffer);
-        const processed = await processUploadedFile(spec, file.buffer, safeName);
+        // Read one temporary upload into memory at a time.
+        const buffer = await fs.promises.readFile(file.path);
+        const check = validateIncomingFile(file.originalname, buffer);
+        if (!check.ok) {
+          errors.push(check.error);
+          continue;
+        }
+
+        const { spec } = check;
+        safeName = check.safeName;
+        storageFilename = await saveUploadBuffer(spec.extension, buffer);
+        const processed = await processUploadedFile(spec, buffer, safeName);
 
         if (req.dbUser) {
           const row = await createAttachmentRow({
@@ -413,7 +433,7 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
             mimeType: spec.mimeType,
             fileKind: spec.fileKind,
             extension: spec.extension,
-            sizeBytes: file.buffer.length,
+            sizeBytes: buffer.length,
             status: processed.status,
             extractedText: processed.extractedText,
             extractionSummary: processed.extractionSummary,
@@ -432,7 +452,7 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
             mimeType: spec.mimeType,
             fileKind: spec.fileKind,
             extension: spec.extension,
-            sizeBytes: file.buffer.length,
+            sizeBytes: buffer.length,
             status: processed.status,
             extractedText: processed.extractedText,
             extractionSummary: processed.extractionSummary,
@@ -445,12 +465,15 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
             guestToken: guest.token,
           });
         }
+        storageFilename = null;
       } catch (err) {
         if (storageFilename) await deleteUploadFile(storageFilename);
         console.error('Upload handling error:', err);
         errors.push(
           `${safeName}: ${err instanceof Error ? err.message : 'Failed to store uploaded file.'}`,
         );
+      } finally {
+        await fs.promises.unlink(file.path).catch(() => {});
       }
     }
 
