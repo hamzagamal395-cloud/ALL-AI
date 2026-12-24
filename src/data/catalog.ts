@@ -229,6 +229,7 @@ export const AI_MODELS: AiModelEntry[] = [
     openSource: false,
     featured: true,
     popular: true,
+    autoRunAllowed: true,
   },
   {
     id: 'gemini-3.5-flash-lite',
@@ -250,6 +251,7 @@ export const AI_MODELS: AiModelEntry[] = [
     availability: 'operational',
     openSource: false,
     popular: true,
+    autoRunAllowed: true,
   },
   {
     id: 'llama-3.3-70b-groq',
@@ -374,6 +376,7 @@ export const AI_MODELS: AiModelEntry[] = [
     openSource: true,
     featured: true,
     popular: true,
+    autoRunAllowed: true,
   },
   {
     id: 'codestral-mistral',
@@ -1252,4 +1255,22 @@ export function isPaidOnlyApiTarget(
   apiModelId: string | undefined,
 ): boolean {
   return findModelByApiTarget(providerId, apiModelId)?.pricing === 'paid_only';
+}
+
+/** External limited-free and paid APIs need a per-turn acknowledgement when selected. */
+export function requiresProviderUsageConfirmation(model: AiModelEntry | undefined): boolean {
+  return Boolean(
+    model &&
+    model.apiProviderId &&
+    model.apiProviderId !== 'gemini' &&
+    model.pricing !== 'completely_free',
+  );
+}
+
+/** Automatic routing is opt-in per catalog entry; omitted means never auto-execute. */
+export function isAutoRunAllowedApiTarget(
+  providerId: ProviderId | null,
+  apiModelId: string | undefined,
+): boolean {
+  return findModelByApiTarget(providerId, apiModelId)?.autoRunAllowed === true;
 }
