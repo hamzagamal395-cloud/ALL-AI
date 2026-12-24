@@ -520,6 +520,14 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
             </div>
           )}
 
+          {mode === 'image_to_video' && selectedModel?.providerId === 'fal' && (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/8 p-3 text-[12px] leading-relaxed text-amber-900 dark:text-amber-200">
+              Fal requires a hosted image URL. ALL AI will upload this reference image to Fal CDN
+              for the model to read. The link is publicly accessible and is set to expire after one
+              hour. Do not submit an image you are not comfortable sharing with Fal.
+            </p>
+          )}
+
           {/* Source Video URL (Video-to-Video / Extend) */}
           {(mode === 'video_to_video' || mode === 'extend') && (
             <div className="space-y-1.5">
