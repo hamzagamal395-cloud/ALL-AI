@@ -391,6 +391,27 @@ export function Workspace({
     const trimmed = promptText.trim();
     if (!trimmed || sending) return;
 
+    // Auto and multi modes are restricted to non-paid catalog entries. Manual and
+    // Compare can run paid-only models, but require explicit per-turn browser consent.
+    const explicitModelIds =
+      mode === 'manual'
+        ? [selectedModels[0] || 'gemini-helium']
+        : mode === 'compare'
+          ? selectedModels.slice(0, 3)
+          : [];
+    const paidModelNames = explicitModelIds
+      .map((id) => AI_MODELS.find((model) => model.id === id))
+      .filter((model) => model?.pricing === 'paid_only')
+      .map((model) => model!.name);
+    let confirmPaidModels = false;
+    if (paidModelNames.length > 0) {
+      const accepted = window.confirm(
+        `The selected model(s) may incur API charges: ${paidModelNames.join(', ')}. This approval applies to this request only. Continue?`,
+      );
+      if (!accepted) return;
+      confirmPaidModels = true;
+    }
+
     setError(null);
     setSending(true);
     setStreamingStatus('Connecting to Central AI Brain…');
@@ -437,6 +458,7 @@ export function Workspace({
           mode,
           selectedModelIds:
             mode === 'manual' ? [selectedModels[0] || 'gemini-helium'] : selectedModels,
+          confirmPaidModels,
           conversationId,
           attachmentIds: attachmentsToSend.map((a) => a.id),
           guestTokens: Object.keys(guestTokens).length > 0 ? guestTokens : undefined,
