@@ -100,9 +100,9 @@ test('Replicate Wan 2.2 I2V includes the uploaded reference image and valid fram
   });
 });
 
-test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async () => {
+test('fal LTX-2.5 Fast T2V sends current duration, resolution, aspect and audio fields', async () => {
   await withMockFetch(async (url, init) => {
-    assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video');
+    assert.equal(url, 'https://queue.fal.run/lightricks/ltx-2.5/text-to-video/fast');
     assert.equal(init?.redirect, 'error');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Key test-provider-key');
     assert.equal(new Headers(init?.headers).get('X-Fal-Store-IO'), '0');
@@ -113,29 +113,31 @@ test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async ()
 
     const body = parseBody(init);
     assert.equal(body.prompt, baseInput.prompt);
-    assert.equal(body.num_frames, 120);
-    assert.equal(body.video_size, 'landscape_16_9');
-    assert.equal(body.fps, 24);
+    assert.equal(body.duration, 10);
+    assert.equal(body.resolution, '720p');
+    assert.equal(body.aspect_ratio, '16:9');
+    assert.equal(body.fps, 25);
     assert.equal(body.generate_audio, true);
-    assert.equal(body.use_multiscale, true);
-    assert.equal('resolution' in body, false);
-    assert.equal('aspect_ratio' in body, false);
+    assert.equal('num_frames' in body, false);
+    assert.equal('video_size' in body, false);
+    assert.equal('use_multiscale' in body, false);
 
     return new Response(JSON.stringify({
       request_id: 'fal-t2v',
-      response_url: 'https://queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video/requests/fal-t2v',
+      response_url: 'https://queue.fal.run/lightricks/ltx-2.5/text-to-video/fast/requests/fal-t2v',
     }), { status: 200, headers: { 'content-type': 'application/json' } });
   }, async () => {
     const result = await falVideoAdapter.submit({
       ...baseInput,
-      apiModelId: 'fal-ai/ltx-2.3-22b/text-to-video',
+      apiModelId: 'lightricks/ltx-2.5/text-to-video/fast',
+      durationSec: 10,
     });
     assert.equal(result.externalJobId, 'fal-t2v');
     assert.equal(result.status, 'queued');
   });
 });
 
-test('fal LTX-2.3 I2V uploads the reference image to its CDN and sends the returned URL', async () => {
+test('fal LTX-2.5 Fast I2V uploads the reference image to its CDN and sends the returned URL', async () => {
   const image = 'data:image/png;base64,aGVsbG8=';
   const fileUrl = 'https://v3b.fal.media/files/b/test/reference.png';
   let callIndex = 0;
@@ -174,23 +176,28 @@ test('fal LTX-2.3 I2V uploads the reference image to its CDN and sends the retur
     }
 
     assert.equal(callIndex, 3);
-    assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/image-to-video');
+    assert.equal(url, 'https://queue.fal.run/lightricks/ltx-2.5/image-to-video/fast');
     const body = parseBody(init);
     assert.equal(body.image_url, fileUrl);
-    assert.equal(body.video_size, 'portrait_16_9');
-    assert.equal(body.fps, 24);
-    assert.equal(body.num_frames, 120);
+    assert.equal(body.duration, 6);
+    assert.equal(body.resolution, '720p');
+    assert.equal(body.aspect_ratio, '9:16');
+    assert.equal(body.fps, 25);
+    assert.equal(body.generate_audio, true);
+    assert.equal('num_frames' in body, false);
+    assert.equal('video_size' in body, false);
     return new Response(JSON.stringify({
       request_id: 'fal-i2v',
-      response_url: 'https://queue.fal.run/fal-ai/ltx-2.3-22b/image-to-video/requests/fal-i2v',
+      response_url: 'https://queue.fal.run/lightricks/ltx-2.5/image-to-video/fast/requests/fal-i2v',
     }), { status: 200, headers: { 'content-type': 'application/json' } });
   }, async () => {
     const result = await falVideoAdapter.submit({
       ...baseInput,
-      apiModelId: 'fal-ai/ltx-2.3-22b/image-to-video',
+      apiModelId: 'lightricks/ltx-2.5/image-to-video/fast',
       mode: 'image_to_video',
       referenceImageDataUrl: image,
       aspectRatio: '9:16',
+      durationSec: 6,
     });
     assert.equal(result.externalJobId, 'fal-i2v');
     assert.equal(callIndex, 3);
@@ -206,7 +213,7 @@ test('fal image upload rejects unsupported or malformed image data before networ
     await assert.rejects(
       falVideoAdapter.submit({
         ...baseInput,
-        apiModelId: 'fal-ai/ltx-2.3-22b/image-to-video',
+        apiModelId: 'lightricks/ltx-2.5/image-to-video/fast',
         mode: 'image_to_video',
         referenceImageDataUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
       }),
@@ -229,7 +236,7 @@ test('fal image upload refuses an upload URL outside the fal CDN host', async ()
     await assert.rejects(
       falVideoAdapter.submit({
         ...baseInput,
-        apiModelId: 'fal-ai/ltx-2.3-22b/image-to-video',
+        apiModelId: 'lightricks/ltx-2.5/image-to-video/fast',
         mode: 'image_to_video',
         referenceImageDataUrl: 'data:image/png;base64,aGVsbG8=',
       }),
