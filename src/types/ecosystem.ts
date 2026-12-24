@@ -55,6 +55,8 @@ export interface AiModelEntry {
   description: string;
   capabilities: string[];
   pricing: PricingTier;
+  /** Explicitly approved for automatic execution without a per-turn spend prompt. */
+  autoRunAllowed?: boolean;
   freeTierLimits: string;
   accessType: AccessType;
   directUrl: string;
