@@ -67,6 +67,15 @@ test('rejects an oversized uncompressed ZIP entry', () => {
   assert.match(validateZipArchiveBudget(archive) ?? '', /50 MB per-entry/);
 });
 
+test('rejects a ZIP whose combined uncompressed size exceeds 100 MB', () => {
+  const archive = createZipArchiveMetadata({
+    compressedBytes: 1_000_000,
+    uncompressedBytes: 40 * 1024 * 1024,
+    entryCount: 3,
+  });
+  assert.match(validateZipArchiveBudget(archive) ?? '', /100 MB total extraction limit/);
+});
+
 test('rejects ZIP archives with too many central directory entries', () => {
   const archive = createZipArchiveMetadata({
     compressedBytes: 1,
