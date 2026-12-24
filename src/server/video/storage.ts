@@ -4,9 +4,10 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
 
-// Configure VIDEO_STORAGE_DIR to point at a persistent mounted volume in production.
+// Preserve the historical default path for existing deployments. Set VIDEO_STORAGE_DIR
+// to a mounted persistent volume in production so generated files survive container replacement.
 const STORAGE_DIR = path.resolve(
-  process.env['VIDEO_STORAGE_DIR']?.trim() || path.join(process.cwd(), 'data', 'videos'),
+  process.env['VIDEO_STORAGE_DIR']?.trim() || path.resolve('/tmp', 'all-ai-videos'),
 );
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB cap
 
