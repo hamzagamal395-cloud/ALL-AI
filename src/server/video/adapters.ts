@@ -315,6 +315,24 @@ async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise
     throw new Error('Fal reference images must be non-empty and no larger than 5 MB.');
   }
 
+  // Validate the actual file signature before sending user content to Fal's public CDN.
+  const hasValidSignature =
+    mimeType === 'image/png'
+      ? imageBuffer.length >= 8 &&
+        imageBuffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      : mimeType === 'image/jpeg'
+        ? imageBuffer.length >= 3 &&
+          imageBuffer[0] === 0xff &&
+          imageBuffer[1] === 0xd8 &&
+          imageBuffer[2] === 0xff
+        : imageBuffer.length >= 12 &&
+          imageBuffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          imageBuffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  if (!hasValidSignature) {
+    throw new Error(`Fal reference image bytes do not match the declared ${mimeType} format.`);
+  }
+
   // Initiate through fal's REST endpoint (same flow used by the official JS SDK).
   const initResponse = await fetch(
     'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
