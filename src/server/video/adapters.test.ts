@@ -263,7 +263,7 @@ test('fal image upload refuses an upload URL outside the fal CDN host', async ()
         ...baseInput,
         apiModelId: 'lightricks/ltx-2.5/image-to-video/fast',
         mode: 'image_to_video',
-        referenceImageDataUrl: 'data:image/png;base64,aGVsbG8=',
+        referenceImageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
       }),
       /Blocked unexpected upstream host/,
     );
