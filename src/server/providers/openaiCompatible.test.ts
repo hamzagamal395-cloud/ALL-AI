@@ -253,7 +253,7 @@ test('NVIDIA NIM rejects asynchronous responses without a valid NVCF request ID'
         prompt: 'Test request ID validation.',
         apiKey: 'test-nvidia-key',
       }),
-      /did not return a valid NVCF-REQID/,
+      /did not return a valid NVCF request ID/,
     );
   });
 });
