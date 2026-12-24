@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isIP } from 'node:net';
 
 const STORAGE_DIR = path.resolve('/tmp', 'all-ai-videos');
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB cap
@@ -10,6 +11,11 @@ function getMediaSigningKey(): Buffer {
   const configured = process.env['API_KEY_ENCRYPTION_SECRET'];
   if (configured && configured.trim().length > 0) {
     return crypto.createHash('sha256').update(`media:${configured.trim()}`).digest();
+  }
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error(
+      'API_KEY_ENCRYPTION_SECRET is required in production to sign private video media URLs.',
+    );
   }
   if (!signingKey) {
     signingKey = crypto.randomBytes(32);
@@ -40,7 +46,7 @@ export function verifySignedMediaToken(jobId: string, userId: number, token: str
 }
 
 async function ensureStorageDir(): Promise<void> {
-  await fs.mkdir(STORAGE_DIR, { recursive: true });
+  await fs.mkdir(STORAGE_DIR, { recursive: true, mode: 0o700 });
 }
 
 export function resolveSafeVideoPath(filename: string): string {
@@ -66,7 +72,7 @@ export async function saveVideoBuffer(jobId: string, buffer: Buffer): Promise<st
   const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, '');
   const filename = `${safeId}.mp4`;
   const targetPath = resolveSafeVideoPath(filename);
-  await fs.writeFile(targetPath, buffer);
+  await fs.writeFile(targetPath, buffer, { mode: 0o600 });
   return filename;
 }
 
@@ -83,24 +89,71 @@ export async function deleteLocalVideo(filename: string | null): Promise<void> {
 export function isSafeRemoteVideoUrl(urlStr: string): boolean {
   try {
     const parsed = new URL(urlStr);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    // Block loopback / private / metadata addresses
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+
+    // Do not accept IP-literal URLs. This also rejects IPv6, mapped IPv4, and
+    // alternative numeric IPv4 forms after URL normalization.
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    const ipHost = host.replace(/^\[/, '').replace(/\]$/, '');
+    if (!host || isIP(ipHost) !== 0) return false;
+
+    // Block local names and common private/metadata hostnames.
     if (
       host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '0.0.0.0' ||
-      host === '169.254.169.254' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.endsWith('.localhost') ||
       host.endsWith('.local') ||
-      host.endsWith('.internal')
+      host.endsWith('.internal') ||
+      host === 'metadata.google.internal' ||
+      host === 'metadata'
     ) {
       return false;
     }
+
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Read an upstream response without buffering an unbounded body in memory.
+ * Content-Length is only an early check; the streamed byte count is authoritative.
+ */
+export async function readResponseBufferLimited(
+  response: Response,
+  maxBytes: number,
+  description: string,
+): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get('content-length') || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new Error(`${description} exceeds the ${Math.ceil(maxBytes / (1024 * 1024))} MB limit.`);
+  }
+  if (!response.body) {
+    throw new Error(`${description} response did not include a readable body.`);
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`${description} exceeds the ${Math.ceil(maxBytes / (1024 * 1024))} MB limit.`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (totalBytes === 0) {
+    throw new Error(`${description} response was empty.`);
+  }
+
+  return Buffer.concat(chunks, totalBytes);
 }
