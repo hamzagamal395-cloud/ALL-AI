@@ -106,7 +106,7 @@ test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async ()
 
     const body = parseBody(init);
     assert.equal(body.prompt, baseInput.prompt);
-    assert.equal(body.num_frames, 121);
+    assert.equal(body.num_frames, 120);
     assert.equal(body.video_size, 'landscape_16_9');
     assert.equal(body.fps, 24);
     assert.equal(body.generate_audio, true);
@@ -136,7 +136,7 @@ test('fal LTX-2.3 I2V sends the reference image and portrait framing', async () 
     assert.equal(body.image_url, image);
     assert.equal(body.video_size, 'portrait_16_9');
     assert.equal(body.fps, 24);
-    assert.equal(body.num_frames, 121);
+    assert.equal(body.num_frames, 120);
     return new Response(JSON.stringify({
       request_id: 'fal-i2v',
       response_url: 'https://queue.fal.run/fal-ai/ltx-2.3-22b/image-to-video/requests/fal-i2v',
@@ -161,7 +161,7 @@ test('fal LTX-2.3 V2V requires and passes a source video URL', async () => {
     assert.equal(body.video_url, source);
     assert.equal(body.match_video_length, false);
     assert.equal(body.match_input_fps, false);
-    assert.equal(body.num_frames, 121);
+    assert.equal(body.num_frames, 120);
     assert.equal(body.fps, 24);
     return new Response(JSON.stringify({
       request_id: 'fal-v2v',
