@@ -71,6 +71,12 @@ const PROVIDER_ENDPOINTS: Record<ThirdPartyProviderId, OpenAiCompatConfig> = {
     verifyUrl: 'https://api.fal.ai/v1/models',
     format: 'openai',
   },
+  sambanova: {
+    id: 'sambanova',
+    chatUrl: 'https://api.sambanova.ai/v1/chat/completions',
+    verifyUrl: 'https://api.sambanova.ai/v1/models',
+    format: 'openai',
+  },
 };
 
 export function isThirdPartyProvider(id: string): id is ThirdPartyProviderId {
