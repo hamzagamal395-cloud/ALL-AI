@@ -92,6 +92,7 @@ export interface OrchestrateRequest {
   prompt: string;
   mode: OrchestrationMode;
   selectedModelIds?: string[];
+  confirmPaidModels?: boolean;
   history?: ProviderMessage[];
   userId?: number;
   attachments?: ResolvedAttachmentInput[];
@@ -473,6 +474,11 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   if (req.mode === 'manual') {
     const targetId = req.selectedModelIds?.[0] || 'gemini-helium';
     const entry = MODEL_MAP[targetId] ?? MODEL_MAP['gemini-helium'];
+    if (entry.pricing === 'paid_only' && !req.confirmPaidModels) {
+      throw new Error(
+        `${entry.name} is a paid-only API model. Confirm paid usage in the workspace before sending this request.`,
+      );
+    }
 
     const providerId = entry.apiProviderId;
     const isConnected =
@@ -613,6 +619,14 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
     const requested = (req.selectedModelIds ?? []).filter(Boolean).slice(0, 3);
     const targetIds =
       requested.length >= 2 ? requested : ['gemini-helium', 'gemini-3.5-flash-lite'];
+    const paidTargets = targetIds
+      .map((id) => MODEL_MAP[id])
+      .filter((entry) => entry?.pricing === 'paid_only');
+    if (paidTargets.length > 0 && !req.confirmPaidModels) {
+      throw new Error(
+        `This comparison includes paid-only models: ${paidTargets.map((entry) => entry.name).join(', ')}. Confirm paid usage in the workspace before sending.`,
+      );
+    }
 
     const textPrep = await prepareAttachmentContext(attachments, false, geminiReady, req.onStatus);
     const multiPrep = geminiReady
