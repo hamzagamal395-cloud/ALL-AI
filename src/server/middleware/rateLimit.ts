@@ -12,9 +12,23 @@ export function createRateLimiter(options: {
   label: string;
 }) {
   const buckets = new Map<string, RateBucket>();
+  const maxTrackedBuckets = 20_000;
+  let lastCleanupAt = 0;
 
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
     const now = Date.now();
+
+    // IP-based keys are attacker-controlled. Periodically remove expired buckets and
+    // cap the map so a stream of unique IPs cannot grow process memory without bound.
+    if (now - lastCleanupAt >= options.windowMs) {
+      for (const [bucketKey, bucket] of buckets) {
+        if (!bucket.timestamps.some((timestamp) => now - timestamp < options.windowMs)) {
+          buckets.delete(bucketKey);
+        }
+      }
+      lastCleanupAt = now;
+    }
+
     const key = req.user?.uid
       ? `uid:${req.user.uid}`
       : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
@@ -23,7 +37,15 @@ export function createRateLimiter(options: {
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = { timestamps: [] };
-      buckets.set(key, bucket);
+    } else {
+      // Refresh insertion order so overflow evicts the least recently used key.
+      buckets.delete(key);
+    }
+    buckets.set(key, bucket);
+
+    if (buckets.size > maxTrackedBuckets) {
+      const oldestKey = buckets.keys().next().value;
+      if (oldestKey !== undefined) buckets.delete(oldestKey);
     }
 
     bucket.timestamps = bucket.timestamps.filter((t) => now - t < options.windowMs);
