@@ -7,6 +7,7 @@ process.env['API_KEY_ENCRYPTION_SECRET'] ??=
 
 const {
   createSignedMediaToken,
+  downloadRemoteVideoBuffer,
   isPublicIpAddress,
   isSafeRemoteVideoUrl,
   readResponseBufferLimited,
@@ -80,6 +81,27 @@ test('rejects private and special-purpose IPv4 and IPv6 addresses', () => {
   ];
   for (const address of blocked) {
     assert.equal(isPublicIpAddress(address), false, `Expected address to be rejected: ${address}`);
+  }
+});
+
+test('does not fetch remote video URLs that target loopback or private IPs', async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = (async () => {
+    fetchCalled = true;
+    return new Response(new Uint8Array([1, 2, 3]), {
+      headers: { 'content-type': 'video/mp4' },
+    });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      downloadRemoteVideoBuffer('https://127.0.0.1/private.mp4'),
+      /not a public HTTPS address/,
+    );
+    assert.equal(fetchCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
