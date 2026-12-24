@@ -210,6 +210,10 @@ const MAX_ZIP_COMPRESSION_RATIO = 1000;
  * resource limits are implemented.
  */
 export function validateZipArchiveBudget(buffer: Buffer): string | null {
+  if (buffer.length < 22) {
+    return 'Invalid ZIP archive: end-of-directory record was not found.';
+  }
+
   const minEocdOffset = Math.max(0, buffer.length - 22 - 0xffff);
   let eocdOffset = -1;
 
