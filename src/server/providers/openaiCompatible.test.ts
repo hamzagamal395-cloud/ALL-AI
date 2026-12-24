@@ -85,6 +85,43 @@ test('Cohere v2 responses are parsed without changing the redirect policy', asyn
   });
 });
 
+test('provider 429 errors include the provider retry-after hint without assuming a free plan', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(init?.redirect, 'error');
+    return new Response(JSON.stringify({
+      error: { message: 'Requests per minute limit exceeded.' },
+    }), {
+      status: 429,
+      headers: { 'retry-after': '12' },
+    });
+  }, async () => {
+    await assert.rejects(
+      createThirdPartyAdapter('groq').generate({
+        modelId: 'openai/gpt-oss-120b',
+        prompt: 'Hello',
+        apiKey: 'test-provider-key',
+      }),
+      /usage limit reached: Requests per minute limit exceeded.*Retry after: 12/,
+    );
+  });
+});
+
+test('provider 402 errors identify credit or billing requirements', async () => {
+  await withMockFetch(async () => new Response(JSON.stringify({
+    error: { message: 'Insufficient credits.' },
+  }), { status: 402 }), async () => {
+    await assert.rejects(
+      createThirdPartyAdapter('groq').generate({
+        modelId: 'openai/gpt-oss-120b',
+        prompt: 'Hello',
+        apiKey: 'test-provider-key',
+      }),
+      /requires available credits or an active billing allowance/,
+    );
+  });
+});
+
 test('SambaCloud is registered as a first-party supported third-party provider ID', () => {
   assert.equal(isThirdPartyProvider('sambanova'), true);
   assert.equal(isThirdPartyProvider('unknown-provider'), false);
