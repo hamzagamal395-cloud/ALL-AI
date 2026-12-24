@@ -231,7 +231,8 @@ test('NVIDIA NIM rejects asynchronous responses without a valid NVCF request ID'
 
 test('SambaCloud is registered as a first-party supported third-party provider ID', () => {
   assert.equal(isThirdPartyProvider('sambanova'), true);
-  assert.equal(isThirdPartyProvider('unknown-provider'), false);\n  assert.equal(isThirdPartyProvider('nvidia'), true);
+  assert.equal(isThirdPartyProvider('unknown-provider'), false);
+  assert.equal(isThirdPartyProvider('nvidia'), true);
 });
 
 test('SambaCloud uses the documented models endpoint for key verification', async () => {
