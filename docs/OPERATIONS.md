@@ -17,6 +17,13 @@ Set the following values in the hosting platform's server-side environment. Do n
 
 Older deployments used a process-generated encryption key when `API_KEY_ENCRYPTION_SECRET` was blank. Such ciphertext cannot be decrypted after the process that created it has restarted. Set the persistent secret before saving new provider keys. Re-enter any provider API keys that were saved by an earlier process without a persistent secret.
 
+## Upload handling and storage
+
+- Multipart uploads are staged to private disk files rather than buffering every file in Node memory. The server reads and processes one staged file at a time, then removes the staging file.
+- Limits: at most 5 files per request, 20 MB per file, 50 MB combined, 2 form fields, 1 KB per field, 7 multipart parts, and 100 header pairs.
+- Upload rate limit: 10 requests/minute per signed-in user and 4 requests/minute per guest IP. These are process-local limits; use a shared gateway/WAF limiter when deploying multiple server replicas.
+- Files are validated by extension and magic bytes before processing, stored under the private uploads directory with restrictive permissions, and served with `Cache-Control: private, no-store`.
+
 ## Provider usage and billing controls
 
 - Auto and multi-model orchestration executes only catalog models explicitly marked with `autoRunAllowed: true`. A missing flag means the model is not eligible for automatic execution.
