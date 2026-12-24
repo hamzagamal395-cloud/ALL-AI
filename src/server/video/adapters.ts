@@ -281,15 +281,19 @@ function mapReplicateStatus(s?: string): VideoJobStatus {
 // fal documents CDN URLs as the universal file-input format. The input file receives
 // a one-hour lifecycle so the public CDN URL does not persist indefinitely.
 async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise<string> {
-  const match = /^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
-  if (!match) {
-    throw new Error('Fal LTX-2.3 requires a valid PNG, JPEG, or WEBP reference image.');
-  }
+  const separatorIndex = dataUrl.indexOf(',');
+  const header = separatorIndex >= 0 ? dataUrl.slice(0, separatorIndex) : '';
+  const mimeType = header.startsWith('data:') ? header.slice(5, header.indexOf(';')) : '';
+  const encoding = header.includes(';') ? header.slice(header.indexOf(';') + 1) : '';
+  const base64 = separatorIndex >= 0 ? dataUrl.slice(separatorIndex + 1) : '';
 
-  const mimeType = match[1];
-  const base64 = match[2];
-  if (!mimeType || !base64) {
-    throw new Error('Reference image data is incomplete.');
+  if (
+    !['image/png', 'image/jpeg', 'image/webp'].includes(mimeType) ||
+    encoding !== 'base64' ||
+    !base64 ||
+    !/^[A-Za-z0-9+/=]+$/.test(base64)
+  ) {
+    throw new Error('Fal LTX-2.3 requires a valid PNG, JPEG, or WEBP base64 reference image.');
   }
 
   const imageBuffer = Buffer.from(base64, 'base64');
