@@ -50,6 +50,20 @@ test('external limited-free and paid providers require a one-turn acknowledgemen
   assert.equal(requiresProviderUsageConfirmation(undefined), false);
 });
 
+test('SambaCloud free-tier models are discoverable but require explicit per-turn consent', () => {
+  const gptOss = findModelByApiTarget('sambanova', 'gpt-oss-120b');
+  const gemma = findModelByApiTarget('sambanova', 'gemma-4-31B-it');
+
+  assert.equal(gptOss?.id, 'sambanova-gpt-oss-120b');
+  assert.equal(gptOss?.pricing, 'limited_free_tier');
+  assert.equal(gemma?.id, 'sambanova-gemma-4-31b-it');
+  assert.equal(gemma?.pricing, 'limited_free_tier');
+  assert.equal(requiresProviderUsageConfirmation(gptOss), true);
+  assert.equal(requiresProviderUsageConfirmation(gemma), true);
+  assert.equal(isAutoRunAllowedApiTarget('sambanova', 'gpt-oss-120b'), false);
+  assert.equal(isAutoRunAllowedApiTarget('sambanova', 'gemma-4-31B-it'), false);
+});
+
 test('legacy website-only catalog entries cannot be identified as runnable API models', () => {
   assert.equal(isPaidOnlyApiTarget('mistral', 'codestral-latest'), false);
   assert.equal(findModelByApiTarget('mistral', 'codestral-latest'), undefined);
