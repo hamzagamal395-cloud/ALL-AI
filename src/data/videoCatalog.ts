@@ -228,12 +228,12 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
     apiModelId: 'lightricks/ltx-2.5/text-to-video/fast',
     pricingTier: 'paid_only',
     pricingNote:
-      'Pay-as-you-go video generation: $0.09 per second at 720p or $0.13 per second at 1080p. Native synchronized audio is included.',
+      'Pay-as-you-go video generation: $0.09/s at 720p, $0.13/s at 1080p, $0.19/s at 1440p, and $0.30/s at 2160p (4K). Native synchronized audio is included.',
     pricingEstimate: {
       type: 'per_second',
-      byResolution: { '720p': 0.09, '1080p': 0.13 },
-      unitLabel: '$0.09/s at 720p · $0.13/s at 1080p',
-      note: 'Official fal.ai LTX-2.5 Fast output-video rates. A 10-second clip costs about $0.90 at 720p or $1.30 at 1080p, before provider taxes or account-specific terms.',
+      byResolution: { '720p': 0.09, '1080p': 0.13, '1440p': 0.19, '2160p': 0.30 },
+      unitLabel: '$0.09–$0.30/s depending on resolution',
+      note: 'Official fal.ai LTX-2.5 Fast output-video rates: $0.09/s at 720p, $0.13/s at 1080p, $0.19/s at 1440p, and $0.30/s at 2160p. A 10-second clip is estimated at $0.90, $1.30, $1.90, or $3.00 respectively, before taxes or account-specific terms.',
     },
     description:
       'Current speed-optimized LTX-2.5 audio-video model with synchronized audio, native multishot prompting and asynchronous queue rendering.',
@@ -241,12 +241,18 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
     aspectRatios: ['16:9', '9:16'],
     nativeDurationsSec: [6, 8, 10, 12, 14, 16, 18, 20],
     durationsSec: [6, 8, 10, 12, 14, 16, 18, 20],
+    durationsByResolution: {
+      '720p': [6, 8, 10, 12, 14, 16, 18, 20],
+      '1080p': [6, 8, 10, 12, 14, 16, 18, 20],
+      '1440p': [6, 8, 10],
+      '2160p': [6, 8, 10],
+    },
     maxNativeDurationSec: 20,
     fps: 25,
     supportsMultiClipStitch: false,
     durationNote:
-      'LTX-2.5 Fast accepts 6–20 seconds in two-second steps. ALL AI requests 25fps; 720p and 1080p support up to 20 seconds.',
-    resolutions: ['720p', '1080p'],
+      'LTX-2.5 Fast accepts 6–20 seconds in two-second steps at 720p/1080p. At 1440p and 2160p (4K), the maximum duration is 10 seconds. ALL AI requests 25fps.',
+    resolutions: ['720p', '1080p', '1440p', '2160p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
     supportsAsyncPolling: true,
@@ -463,6 +469,17 @@ export const PRICING_TIER_LABELS: Record<string, string> = {
   limited_free_tier: 'Limited Free Tier',
   paid_only: 'Paid Only',
 };
+
+/**
+ * Returns provider-supported durations for the selected output resolution.
+ * Most models have one duration set; some endpoints shorten clips at higher resolutions.
+ */
+export function getSupportedVideoDurations(
+  spec: VideoModelSpec,
+  resolution: VideoResolution,
+): number[] {
+  return spec.durationsByResolution?.[resolution] ?? spec.durationsSec;
+}
 
 /**
  * Splits a requested duration into either 1 native clip or N stitchable clips
