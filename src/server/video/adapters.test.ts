@@ -51,6 +51,7 @@ test('Replicate Wan 2.2 T2V submits frames within the current provider schema', 
       'https://api.replicate.com/v1/models/wan-video/wan-2.2-t2v-fast/predictions',
     );
 
+    assert.equal(init?.redirect, 'error');
     const body = parseBody(init);
     const modelInput = body.input as Record<string, unknown>;
     assert.equal(modelInput.prompt, baseInput.prompt);
@@ -102,6 +103,7 @@ test('Replicate Wan 2.2 I2V includes the uploaded reference image and valid fram
 test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async () => {
   await withMockFetch(async (url, init) => {
     assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video');
+    assert.equal(init?.redirect, 'error');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Key test-provider-key');
     assert.equal(new Headers(init?.headers).get('X-Fal-Store-IO'), '0');
     const lifecycle = JSON.parse(
