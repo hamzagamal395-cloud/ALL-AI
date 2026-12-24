@@ -35,7 +35,7 @@ import {
   getAttachmentIcon,
 } from '../components/AttachmentModal.tsx';
 import { ChatMessageItem } from '../components/ChatMessageItem.tsx';
-import { AI_MODELS } from '../data/catalog.ts';
+import { AI_MODELS, requiresProviderUsageConfirmation } from '../data/catalog.ts';
 import {
   clearConversationApi,
   deleteAttachmentApi,
@@ -391,25 +391,25 @@ export function Workspace({
     const trimmed = promptText.trim();
     if (!trimmed || sending) return;
 
-    // Auto and multi modes are restricted to non-paid catalog entries. Manual and
-    // Compare can run paid-only models, but require explicit per-turn browser consent.
+    // Auto and multi modes execute only catalog entries explicitly approved for
+    // automatic routing. Manual and Compare may use other providers after one-turn consent.
     const explicitModelIds =
       mode === 'manual'
         ? [selectedModels[0] || 'gemini-helium']
         : mode === 'compare'
           ? selectedModels.slice(0, 3)
           : [];
-    const paidModelNames = explicitModelIds
+    const providerUsageNames = explicitModelIds
       .map((id) => AI_MODELS.find((model) => model.id === id))
-      .filter((model) => model?.pricing === 'paid_only')
+      .filter((model) => requiresProviderUsageConfirmation(model))
       .map((model) => model!.name);
-    let confirmPaidModels = false;
-    if (paidModelNames.length > 0) {
+    let confirmProviderUsage = false;
+    if (providerUsageNames.length > 0) {
       const accepted = window.confirm(
-        `The selected model(s) may incur API charges: ${paidModelNames.join(', ')}. This approval applies to this request only. Continue?`,
+        `The selected external model(s) have limited-free or paid API usage: ${providerUsageNames.join(', ')}. This request may consume free-tier quota or incur charges depending on your provider plan and balance. Approval applies to this turn only. Continue?`,
       );
       if (!accepted) return;
-      confirmPaidModels = true;
+      confirmProviderUsage = true;
     }
 
     setError(null);
@@ -458,7 +458,7 @@ export function Workspace({
           mode,
           selectedModelIds:
             mode === 'manual' ? [selectedModels[0] || 'gemini-helium'] : selectedModels,
-          confirmPaidModels,
+          confirmProviderUsage,
           conversationId,
           attachmentIds: attachmentsToSend.map((a) => a.id),
           guestTokens: Object.keys(guestTokens).length > 0 ? guestTokens : undefined,
