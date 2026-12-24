@@ -102,7 +102,7 @@ test('provider 429 errors include the provider retry-after hint without assuming
         prompt: 'Hello',
         apiKey: 'test-provider-key',
       }),
-      /usage limit reached: Requests per minute limit exceeded.*Retry after: 12/,
+      /usage limit reached: Requests per minute limit exceeded.*retry after 12/,
     );
   });
 });
@@ -127,7 +127,7 @@ test('SambaCloud 429 errors expose documented daily quota headers', async () => 
         prompt: 'Hello',
         apiKey: 'test-sambanova-key',
       }),
-      /daily quota resets in 3h.*0 daily requests remaining/,
+      /0 daily requests remaining.*daily quota resets in 3h/,
     );
   });
 });
