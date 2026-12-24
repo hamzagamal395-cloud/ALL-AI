@@ -48,8 +48,8 @@ function assertAllowedHost(
   allowSubdomains = false,
 ): URL {
   const parsed = new URL(urlStr);
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
-    throw new Error('Upstream provider URL must use HTTPS without embedded credentials.');
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+    throw new Error('Upstream provider URL must use HTTPS on the default port without embedded credentials.');
   }
 
   const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
