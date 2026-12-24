@@ -214,11 +214,21 @@ export async function isSafeRemoteVideoUrlResolved(urlStr: string): Promise<bool
  */
 export async function downloadRemoteVideoBuffer(
   sourceUrl: string,
+  allowedHosts: string[],
   maxBytes = 200 * 1024 * 1024,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   let currentUrl = sourceUrl;
 
   for (let redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
+    const currentHost = new URL(currentUrl).hostname.toLowerCase();
+    const hostAllowed = allowedHosts.some(
+      (allowed) =>
+        currentHost === allowed.toLowerCase() ||
+        currentHost.endsWith(`.${allowed.toLowerCase()}`),
+    );
+    if (!hostAllowed) {
+      throw new Error(`Provider video URL host is not on the ${allowedHosts.join(', ')} allowlist.`);
+    }
     if (!(await isSafeRemoteVideoUrlResolved(currentUrl))) {
       throw new Error('Provider returned a video URL that is not a public HTTPS address.');
     }
