@@ -1244,6 +1244,24 @@ export function Workspace({
             aria-modal="true"
             aria-labelledby="provider-usage-confirmation-title"
             aria-describedby="provider-usage-confirmation-description"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                finishProviderUsageConfirmation(false);
+                return;
+              }
+              if (event.key !== 'Tab') return;
+              const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])');
+              const first = buttons[0];
+              const last = buttons[buttons.length - 1];
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+              }
+            }}
             className="w-full max-w-md rounded-2xl border border-[#DCD6E8] dark:border-[#352B4A] bg-white dark:bg-[#13101D] shadow-2xl p-5 sm:p-6"
           >
             <div className="flex items-start gap-3">
@@ -1297,6 +1315,7 @@ export function Workspace({
             <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <button
                 type="button"
+                autoFocus
                 onClick={() => finishProviderUsageConfirmation(false)}
                 className="px-4 py-2.5 rounded-lg border border-[#DCD6E8] dark:border-[#342C46] text-[13px] font-medium text-[#504963] dark:text-[#C5BED7] hover:bg-[#F7F5FA] dark:hover:bg-[#211B2E] transition-colors"
               >
