@@ -105,6 +105,27 @@ test('does not fetch remote video URLs that target loopback or private IPs', asy
   }
 });
 
+test('video archival rejects hosts outside the provider allowlist before network access', async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = (async () => {
+    fetchCalled = true;
+    return new Response(new Uint8Array([1, 2, 3]), {
+      headers: { 'content-type': 'video/mp4' },
+    });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      downloadRemoteVideoBuffer('https://cdn.example.com/output.mp4', ['replicate.delivery']),
+      /not on the .* allowlist/,
+    );
+    assert.equal(fetchCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('reads a response within the configured byte limit', async () => {
   const response = new Response(new Uint8Array([1, 2, 3, 4]));
   const buffer = await readResponseBufferLimited(response, 4, 'Test video');
