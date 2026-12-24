@@ -1,4 +1,4 @@
-import { AI_MODELS, MODEL_MAP } from '../data/catalog.ts';
+import { AI_MODELS, MODEL_MAP, isPaidOnlyApiTarget } from '../data/catalog.ts';
 import type {
   CategoryId,
   ChatAttachmentKind,
@@ -250,11 +250,15 @@ function resolveExecutableTarget(
 
   // Auto and multi-model modes have no per-model billing confirmation UI.
   // Never let a planner response or stale saved model selection launch a paid-only API.
-  const catalogEntry = recommendedModelId ? MODEL_MAP[recommendedModelId] : undefined;
-  if (catalogEntry?.pricing === 'paid_only') {
+  if (isPaidOnlyApiTarget(recommendedProviderId, recommendedModelId)) {
+    const catalogEntry = AI_MODELS.find(
+      (model) =>
+        model.apiProviderId === recommendedProviderId &&
+        model.apiModelId === recommendedModelId,
+    );
     if (!geminiReady) {
       throw new Error(
-        `${catalogEntry.name} is paid-only and automatic orchestration cannot approve charges. Select it manually to confirm paid usage.`,
+        `${catalogEntry?.name ?? recommendedName} is paid-only and automatic orchestration cannot approve charges. Select it manually to confirm paid usage.`,
       );
     }
     return {
@@ -263,7 +267,7 @@ function resolveExecutableTarget(
       modelId: 'gemini-helium',
       modelName: 'Gemini Helium (Paid Model Safety Fallback)',
       substituted: true,
-      substitutionNote: `${catalogEntry.name} is marked paid-only. Automatic orchestration does not incur charges; Gemini Helium handled this task instead.`,
+      substitutionNote: `${catalogEntry?.name ?? recommendedName} is marked paid-only. Automatic orchestration does not incur charges; Gemini Helium handled this task instead.`,
     };
   }
 
