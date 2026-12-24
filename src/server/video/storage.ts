@@ -209,6 +209,63 @@ export async function isSafeRemoteVideoUrlResolved(urlStr: string): Promise<bool
 }
 
 /**
+ * Fetch a provider-generated video to our private storage. Every redirect is checked
+ * independently (HTTPS + DNS-resolved public IPs) to avoid redirect-based SSRF.
+ */
+export async function downloadRemoteVideoBuffer(
+  sourceUrl: string,
+  maxBytes = 200 * 1024 * 1024,
+): Promise<{ buffer: Buffer; contentType: string }> {
+  let currentUrl = sourceUrl;
+
+  for (let redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
+    if (!(await isSafeRemoteVideoUrlResolved(currentUrl))) {
+      throw new Error('Provider returned a video URL that is not a public HTTPS address.');
+    }
+
+    const response = await fetch(currentUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { Accept: 'video/*, application/octet-stream' },
+      signal: AbortSignal.timeout(180_000),
+    });
+
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location');
+      await response.body?.cancel().catch(() => {});
+      if (!location || redirectCount === 5) {
+        throw new Error('Provider video download exceeded the allowed redirect chain.');
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    if (!response.ok) {
+      throw new Error(`Provider video download failed with HTTP ${response.status}.`);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (
+      contentType &&
+      !contentType.startsWith('video/') &&
+      !contentType.includes('application/octet-stream') &&
+      !contentType.includes('binary/octet-stream')
+    ) {
+      throw new Error(`Provider returned a non-video content type: ${contentType}.`);
+    }
+
+    const buffer = await readResponseBufferLimited(
+      response,
+      maxBytes,
+      'Generated video',
+    );
+    return { buffer, contentType: contentType || 'video/mp4' };
+  }
+
+  throw new Error('Provider video download exceeded the allowed redirect chain.');
+}
+
+/**
  * Read an upstream response without buffering an unbounded body in memory.
  * Content-Length is only an early check; the streamed byte count is authoritative.
  */
