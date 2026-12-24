@@ -4,7 +4,10 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
 
-const STORAGE_DIR = path.resolve('/tmp', 'all-ai-videos');
+// Configure VIDEO_STORAGE_DIR to point at a persistent mounted volume in production.
+const STORAGE_DIR = path.resolve(
+  process.env['VIDEO_STORAGE_DIR']?.trim() || path.join(process.cwd(), 'data', 'videos'),
+);
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB cap
 
 let signingKey: Buffer | null = null;
@@ -215,7 +218,7 @@ export async function isSafeRemoteVideoUrlResolved(urlStr: string): Promise<bool
 export async function downloadRemoteVideoBuffer(
   sourceUrl: string,
   allowedHosts: string[],
-  maxBytes = 200 * 1024 * 1024,
+  maxBytes = MAX_VIDEO_BYTES,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   let currentUrl = sourceUrl;
 
