@@ -505,7 +505,7 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
     const entry = MODEL_MAP[targetId] ?? MODEL_MAP['gemini-helium'];
     if (requiresProviderUsageConfirmation(entry) && !req.confirmProviderUsage) {
       throw new Error(
-        `${entry.name} uses an external limited-free or paid API. Review its free-tier limits and current plan, then confirm potential provider charges in the workspace before sending.`,
+        `${entry.name} uses a limited-free or paid API. Review its free-tier limits and current plan, then confirm potential provider charges in the workspace before sending.`,
       );
     }
 
@@ -653,7 +653,7 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
       .filter((entry) => requiresProviderUsageConfirmation(entry));
     if (providerUsageTargets.length > 0 && !req.confirmProviderUsage) {
       throw new Error(
-        `This comparison includes external models with limited-free or paid API usage: ${providerUsageTargets.map((entry) => entry.name).join(', ')}. Review their provider limits and confirm potential charges before sending.`,
+        `This comparison includes models with limited-free or paid API usage: ${providerUsageTargets.map((entry) => entry.name).join(', ')}. Review their provider limits and confirm potential charges before sending.`,
       );
     }
 
