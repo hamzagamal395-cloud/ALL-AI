@@ -3,7 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatAttachmentKind, ChatAttachmentRecord, ChatAttachmentStatus } from '../../types/ecosystem.ts';
 
-export const UPLOADS_BASE_DIR = path.resolve('/tmp/all-ai-uploads');
+// Keep the historical default for existing deployments. Set ATTACHMENTS_STORAGE_DIR
+// to a persistent mounted volume so user uploads survive container replacement.
+export const UPLOADS_BASE_DIR = path.resolve(
+  process.env['ATTACHMENTS_STORAGE_DIR']?.trim() || path.resolve('/tmp', 'all-ai-uploads'),
+);
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const GUEST_TTL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_GUEST_ATTACHMENTS = 100;
