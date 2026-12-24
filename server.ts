@@ -730,6 +730,7 @@ const orchestrateSchema = z.object({
   prompt: z.string().trim().min(1, 'Please enter a prompt.').max(12000, 'Prompt is too long.'),
   mode: z.enum(['auto', 'manual', 'multi', 'compare']).default('auto'),
   selectedModelIds: z.array(z.string().max(120)).max(3).optional(),
+  confirmPaidModels: z.boolean().default(false),
   conversationId: z.string().uuid().optional().nullable(),
   attachmentIds: z.array(z.string().uuid()).max(8).optional(),
   guestTokens: z.record(z.string(), z.string()).optional(),
@@ -751,8 +752,16 @@ app.post('/api/orchestrate/stream', orchestrateLimiter, async (req: AuthRequest,
     return;
   }
 
-  const { prompt, mode, selectedModelIds, conversationId, attachmentIds, guestTokens, history } =
-    parsed.data;
+  const {
+    prompt,
+    mode,
+    selectedModelIds,
+    confirmPaidModels,
+    conversationId,
+    attachmentIds,
+    guestTokens,
+    history,
+  } = parsed.data;
   const user = req.dbUser;
 
   // Set SSE headers for real progressive streaming
@@ -801,6 +810,7 @@ app.post('/api/orchestrate/stream', orchestrateLimiter, async (req: AuthRequest,
       prompt,
       mode: mode as OrchestrationMode,
       selectedModelIds,
+      confirmPaidModels,
       history: effectiveHistory,
       userId: user?.id,
       attachments: resolved,
@@ -927,8 +937,16 @@ app.post('/api/orchestrate', orchestrateLimiter, async (req: AuthRequest, res) =
     return;
   }
 
-  const { prompt, mode, selectedModelIds, conversationId, attachmentIds, guestTokens, history } =
-    parsed.data;
+  const {
+    prompt,
+    mode,
+    selectedModelIds,
+    confirmPaidModels,
+    conversationId,
+    attachmentIds,
+    guestTokens,
+    history,
+  } = parsed.data;
   const user = req.dbUser;
 
   try {
@@ -960,6 +978,7 @@ app.post('/api/orchestrate', orchestrateLimiter, async (req: AuthRequest, res) =
       prompt,
       mode: mode as OrchestrationMode,
       selectedModelIds,
+      confirmPaidModels,
       history: effectiveHistory,
       userId: user?.id,
       attachments: resolved,
