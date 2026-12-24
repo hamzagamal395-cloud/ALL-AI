@@ -29,6 +29,7 @@ test('rejects non-HTTPS, local, private, IP-literal, and credential-bearing URLs
     'https://192.168.1.5/output.mp4',
     'https://[::1]/output.mp4',
     'https://user:password@cdn.example.com/output.mp4',
+    'https://cdn.example.com:8443/output.mp4',
     'not-a-url',
   ];
 
