@@ -326,7 +326,11 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
       return;
     }
     if ((mode === 'video_to_video' || mode === 'extend') && !sourceVideoUrl.trim()) {
-      setError('Enter a source video HTTPS URL for this generation mode.');
+      setError(
+        mode === 'extend'
+          ? 'Enter a source video HTTPS URL to extend the clip.'
+          : 'Enter a source video HTTPS URL to transform the clip.',
+      );
       return;
     }
 
