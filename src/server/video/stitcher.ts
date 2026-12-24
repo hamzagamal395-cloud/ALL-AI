@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { VideoJobStatus } from '../../types/video.ts';
-import { isSafeRemoteVideoUrl } from './storage.ts';
+import { isSafeRemoteVideoUrl, readResponseBufferLimited } from './storage.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -113,20 +113,13 @@ async function downloadSafeClip(urlStr: string, targetPath: string): Promise<voi
     throw new Error(`Unexpected clip content type: ${contentType}`);
   }
 
-  const contentLen = Number(res.headers.get('content-length') || 0);
-  if (contentLen > MAX_SINGLE_CLIP_BYTES) {
-    throw new Error('Clip segment exceeds the 50 MB download cap.');
-  }
+  const buf = await readResponseBufferLimited(
+    res,
+    MAX_SINGLE_CLIP_BYTES,
+    'Downloaded clip segment',
+  );
 
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.byteLength === 0) {
-    throw new Error('Downloaded clip segment was empty.');
-  }
-  if (buf.byteLength > MAX_SINGLE_CLIP_BYTES) {
-    throw new Error('Clip segment exceeds the 50 MB download cap.');
-  }
-
-  await fs.writeFile(targetPath, buf);
+  await fs.writeFile(targetPath, buf, { mode: 0o600 });
 }
 
 /**
@@ -141,7 +134,7 @@ export async function concatLocalMp4Files(
     throw new Error('At least 2 clips are required to stitch a continuous video.');
   }
 
-  await fs.mkdir(STORAGE_DIR, { recursive: true });
+  await fs.mkdir(STORAGE_DIR, { recursive: true, mode: 0o700 });
   const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, '');
   if (!safeId) {
     throw new Error('Invalid job ID for video stitching.');
