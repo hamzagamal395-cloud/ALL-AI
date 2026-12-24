@@ -1,16 +1,32 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { useCallback, useEffect, useState } from 'react';
-import { ModelDetailDrawer } from './components/ModelDetailDrawer.tsx';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { fetchCurrentUser, fetchProviderStatuses, saveUserTheme } from './lib/api.ts';
 import { auth, logOut, signInWithGoogle } from './lib/firebase.ts';
-import { Dashboard } from './pages/Dashboard.tsx';
-import { Directory } from './pages/Directory.tsx';
-import { Explorer } from './pages/Explorer.tsx';
-import { Settings } from './pages/Settings.tsx';
-import { VideoStudio } from './pages/VideoStudio.tsx';
-import { Workspace } from './pages/Workspace.tsx';
+const ModelDetailDrawer = lazy(() =>
+  import('./components/ModelDetailDrawer.tsx').then((module) => ({
+    default: module.ModelDetailDrawer,
+  })),
+);
+const Dashboard = lazy(() =>
+  import('./pages/Dashboard.tsx').then((module) => ({ default: module.Dashboard })),
+);
+const Directory = lazy(() =>
+  import('./pages/Directory.tsx').then((module) => ({ default: module.Directory })),
+);
+const Explorer = lazy(() =>
+  import('./pages/Explorer.tsx').then((module) => ({ default: module.Explorer })),
+);
+const Settings = lazy(() =>
+  import('./pages/Settings.tsx').then((module) => ({ default: module.Settings })),
+);
+const VideoStudio = lazy(() =>
+  import('./pages/VideoStudio.tsx').then((module) => ({ default: module.VideoStudio })),
+);
+const Workspace = lazy(() =>
+  import('./pages/Workspace.tsx').then((module) => ({ default: module.Workspace })),
+);
 import type {
   AiModelEntry,
   CategoryId,
@@ -193,6 +209,17 @@ export default function App() {
         />
 
         <main className="flex-1 min-w-0">
+          <Suspense
+            fallback={
+              <div
+                className="flex min-h-[45vh] items-center justify-center text-sm text-[#6D6682] dark:text-[#9D95B4]"
+                role="status"
+                aria-live="polite"
+              >
+                Loading workspace…
+              </div>
+            }
+          >
           {activeView === 'dashboard' && (
             <Dashboard
               providers={providers}
@@ -253,16 +280,21 @@ export default function App() {
               onSignIn={handleSignIn}
             />
           )}
+          </Suspense>
         </main>
       </div>
 
-      <ModelDetailDrawer
-        model={selectedModel}
-        providers={providers}
-        onClose={() => setSelectedModel(null)}
-        onUseInWorkspace={handleUseModelInWorkspace}
-        onOpenSettings={() => setActiveView('settings')}
-      />
+      {selectedModel && (
+        <Suspense fallback={null}>
+          <ModelDetailDrawer
+            model={selectedModel}
+            providers={providers}
+            onClose={() => setSelectedModel(null)}
+            onUseInWorkspace={handleUseModelInWorkspace}
+            onOpenSettings={() => setActiveView('settings')}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
