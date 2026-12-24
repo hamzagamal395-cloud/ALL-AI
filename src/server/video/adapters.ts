@@ -406,6 +406,9 @@ export const falVideoAdapter: VideoProviderAdapter = {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Key ${input.apiKey}`,
+        // Disable fal's 90-day request-history payload storage. CDN media has its own
+        // independent expiry policy and is downloaded into our private storage on success.
+        'X-Fal-Store-IO': '0',
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
