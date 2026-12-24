@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { VideoAspectRatio, VideoResolution } from '../../types/video.ts';
+import {
+  falVideoAdapter,
+  huggingFaceVideoAdapter,
+  replicateVideoAdapter,
+} from './adapters.ts';
+import type { VideoSubmitInput } from './types.ts';
+
+const baseInput: VideoSubmitInput = {
+  apiKey: 'test-provider-key',
+  apiModelId: '',
+  mode: 'text_to_video',
+  prompt: 'A red fox running through a snowy forest, cinematic camera movement.',
+  aspectRatio: '16:9' as VideoAspectRatio,
+  durationSec: 5,
+  resolution: '720p' as VideoResolution,
+};
+
+async function withMockFetch<T>(
+  handler: (url: string, init?: RequestInit) => Promise<Response>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+    return handler(url, init);
+  }) as typeof fetch;
+
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+function parseBody(init?: RequestInit): Record<string, unknown> {
+  assert.equal(typeof init?.body, 'string');
+  return JSON.parse(String(init?.body)) as Record<string, unknown>;
+}
+
+test('Replicate Wan 2.2 T2V submits frames within the current provider schema', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(
+      url,
+      'https://api.replicate.com/v1/models/wan-video/wan-2.2-t2v-fast/predictions',
+    );
+
+    const body = parseBody(init);
+    const modelInput = body.input as Record<string, unknown>;
+    assert.equal(modelInput.prompt, baseInput.prompt);
+    assert.equal(modelInput.aspect_ratio, '16:9');
+    assert.ok(Number(modelInput.num_frames) >= 81);
+    assert.ok(Number(modelInput.num_frames) <= 121);
+    assert.equal(modelInput.frames_per_second, 16);
+    assert.equal(modelInput.resolution, '720p');
+
+    return new Response(JSON.stringify({
+      id: 'prediction-t2v',
+      status: 'starting',
+      urls: { get: 'https://api.replicate.com/v1/predictions/prediction-t2v' },
+    }), { status: 201, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await replicateVideoAdapter.submit({
+      ...baseInput,
+      apiModelId: 'wan-video/wan-2.2-t2v-fast',
+      durationSec: 7,
+    });
+    assert.equal(result.externalJobId, 'prediction-t2v');
+    assert.equal(result.status, 'queued');
+  });
+});
+
+test('Replicate Wan 2.2 I2V includes the uploaded reference image and valid frame count', async () => {
+  const image = 'data:image/png;base64,aGVsbG8=';
+  await withMockFetch(async (_url, init) => {
+    const body = parseBody(init);
+    const modelInput = body.input as Record<string, unknown>;
+    assert.equal(modelInput.image, image);
+    assert.ok(Number(modelInput.num_frames) >= 81);
+    assert.ok(Number(modelInput.num_frames) <= 121);
+    return new Response(JSON.stringify({ id: 'prediction-i2v', status: 'starting' }), {
+      status: 201,
+      headers: { 'content-type': 'application/json' },
+    });
+  }, async () => {
+    const result = await replicateVideoAdapter.submit({
+      ...baseInput,
+      apiModelId: 'wan-video/wan-2.2-i2v-fast',
+      mode: 'image_to_video',
+      referenceImageDataUrl: image,
+    });
+    assert.equal(result.externalJobId, 'prediction-i2v');
+  });
+});
+
+test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Key test-provider-key');
+
+    const body = parseBody(init);
+    assert.equal(body.prompt, baseInput.prompt);
+    assert.equal(body.num_frames, 121);
+    assert.equal(body.video_size, 'landscape_16_9');
+    assert.equal(body.fps, 24);
+    assert.equal(body.generate_audio, true);
+    assert.equal(body.use_multiscale, true);
+    assert.equal('resolution' in body, false);
+    assert.equal('aspect_ratio' in body, false);
+
+    return new Response(JSON.stringify({
+      request_id: 'fal-t2v',
+      response_url: 'https://queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video/requests/fal-t2v',
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await falVideoAdapter.submit({
+      ...baseInput,
+      apiModelId: 'fal-ai/ltx-2.3-22b/text-to-video',
+    });
+    assert.equal(result.externalJobId, 'fal-t2v');
+    assert.equal(result.status, 'queued');
+  });
+});
+
+test('fal LTX-2.3 I2V sends the reference image and portrait framing', async () => {
+  const image = 'data:image/png;base64,aGVsbG8=';
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/image-to-video');
+    const body = parseBody(init);
+    assert.equal(body.image_url, image);
+    assert.equal(body.video_size, 'portrait_16_9');
+    assert.equal(body.fps, 24);
+    assert.equal(body.num_frames, 121);
+    return new Response(JSON.stringify({
+      request_id: 'fal-i2v',
+      response_url: 'https://queue.fal.run/fal-ai/ltx-2.3-22b/image-to-video/requests/fal-i2v',
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await falVideoAdapter.submit({
+      ...baseInput,
+      apiModelId: 'fal-ai/ltx-2.3-22b/image-to-video',
+      mode: 'image_to_video',
+      referenceImageDataUrl: image,
+      aspectRatio: '9:16',
+    });
+    assert.equal(result.externalJobId, 'fal-i2v');
+  });
+});
+
+test('fal LTX-2.3 V2V requires and passes a source video URL', async () => {
+  const source = 'https://cdn.example.com/source.mp4';
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/video-to-video');
+    const body = parseBody(init);
+    assert.equal(body.video_url, source);
+    assert.equal(body.match_video_length, false);
+    assert.equal(body.match_input_fps, false);
+    assert.equal(body.num_frames, 121);
+    assert.equal(body.fps, 24);
+    return new Response(JSON.stringify({
+      request_id: 'fal-v2v',
+      response_url: 'https://queue.fal.run/fal-ai/ltx-2.3-22b/video-to-video/requests/fal-v2v',
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await falVideoAdapter.submit({
+      ...baseInput,
+      apiModelId: 'fal-ai/ltx-2.3-22b/video-to-video',
+      mode: 'video_to_video',
+      sourceVideoUrl: source,
+    });
+    assert.equal(result.externalJobId, 'fal-v2v');
+  });
+});
+
+test('Hugging Face video adapter rejects unsupported image input before making a request', async () => {
+  let fetchCalled = false;
+  await withMockFetch(async () => {
+    fetchCalled = true;
+    return new Response('{}', { status: 500 });
+  }, async () => {
+    await assert.rejects(
+      huggingFaceVideoAdapter.submit({
+        ...baseInput,
+        apiModelId: 'Wan-AI/Wan2.2-TI2V-5B',
+        mode: 'image_to_video',
+        referenceImageDataUrl: 'data:image/png;base64,aGVsbG8=',
+      }),
+      /text-to-video only/,
+    );
+  });
+  assert.equal(fetchCalled, false);
+});
