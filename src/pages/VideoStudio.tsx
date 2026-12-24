@@ -289,6 +289,8 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit video generation job.');
     } finally {
+      // Consent is deliberately single-use, including when a provider call fails.
+      setConfirmPotentialCharges(false);
       setSubmitting(false);
     }
   };
