@@ -1340,14 +1340,9 @@ export function isPaidOnlyApiTarget(
   return findModelByApiTarget(providerId, apiModelId)?.pricing === 'paid_only';
 }
 
-/** External limited-free and paid APIs need a per-turn acknowledgement when selected. */
+/** Any API-backed model that is not explicitly classified as completely free needs a per-turn acknowledgement when selected manually or in Compare. */
 export function requiresProviderUsageConfirmation(model: AiModelEntry | undefined): boolean {
-  return Boolean(
-    model &&
-    model.apiProviderId &&
-    model.apiProviderId !== 'gemini' &&
-    model.pricing !== 'completely_free',
-  );
+  return Boolean(model && model.apiProviderId && model.pricing !== 'completely_free');
 }
 
 /** Automatic routing is opt-in per catalog entry; omitted means never auto-execute. */
