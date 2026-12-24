@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
+import { getUploadBatchValidationError, MULTIPART_LIMITS, MAX_UPLOAD_FILES } from './src/server/attachments/uploadLimits.ts';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
 import { AI_MODELS } from './src/data/catalog.ts';
@@ -257,17 +258,14 @@ app.delete('/api/providers/keys/:providerId', requireAuth, async (req: AuthReque
 // ---- Secure Multipart File Uploads & Attachment Management ----
 const uploadLimiter = createRateLimiter({
   windowMs: 60_000,
-  maxAuthenticated: 30,
-  maxGuest: 12,
+  maxAuthenticated: 10,
+  maxGuest: 4,
   label: 'file uploads',
 });
 
 const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 20 * 1024 * 1024, // 20 MB per file hard ceiling
-    files: 5,
-  },
+  limits: MULTIPART_LIMITS,
 });
 
 async function resolveAttachmentInputs(
@@ -354,7 +352,7 @@ async function resolveAttachmentInputs(
 }
 
 app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
-  uploadMiddleware.array('files', 5)(req, res, async (multerErr) => {
+  uploadMiddleware.array('files', MAX_UPLOAD_FILES)(req, res, async (multerErr) => {
     if (multerErr) {
       const msg =
         multerErr instanceof multer.MulterError && multerErr.code === 'LIMIT_FILE_SIZE'
@@ -369,6 +367,14 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
     if (files.length === 0) {
       res.status(400).json({ error: 'No files were attached.' });
+      return;
+    }
+
+    const batchValidationError = getUploadBatchValidationError(
+      files.map((file) => file.size),
+    );
+    if (batchValidationError) {
+      res.status(413).json({ error: batchValidationError });
       return;
     }
 
