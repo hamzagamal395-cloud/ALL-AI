@@ -69,7 +69,9 @@ const PLANNER_SCHEMA = {
   required: ['intent', 'complexity', 'summary', 'subtasks'],
 };
 
-const TEXT_CATALOG_SUMMARY = AI_MODELS.filter((m) => m.supportsTextChat)
+const TEXT_CATALOG_SUMMARY = AI_MODELS.filter(
+  (m) => m.supportsTextChat && m.pricing !== 'paid_only' && m.availability === 'operational',
+)
   .map((m) => `- ${m.id}: ${m.name} (${m.vendor}, category: ${m.categoryId}, provider: ${m.apiProviderId ?? 'web_only'})`)
   .join('\n');
 
