@@ -1329,7 +1329,9 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
   if (data.mode === 'video_to_video' || data.mode === 'extend') {
     if (!data.sourceVideoUrl) {
       res.status(400).json({
-        error: `${data.mode === 'extend' ? 'A source video' : 'A source video'} URL is required for this mode.`,
+        error: data.mode === 'extend'
+          ? 'A source video URL is required to extend a video.'
+          : 'A source video URL is required for Video-to-Video generation.',
       });
       return;
     }
