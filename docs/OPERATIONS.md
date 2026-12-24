@@ -1,0 +1,50 @@
+# Operations and deployment notes
+
+## Required production secrets
+
+Set the following values in the hosting platform's server-side environment. Do not commit the values to this repository or expose them in browser variables.
+
+- `GEMINI_API_KEY`: the server-side Gemini key used by the Central AI Brain.
+- `API_KEY_ENCRYPTION_SECRET`: a persistent random secret with at least 32 characters. Generate one with:
+  ```bash
+  node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+  ```
+  Keep exactly the same value across deployments and restarts. It encrypts third-party provider keys and signs private video media URLs.
+- `VIDEO_STORAGE_DIR`: point this at a persistent mounted volume for generated MP4 files. The application defaults to `data/videos` under the working directory, but container filesystems may be ephemeral.
+- `ATTACHMENT_SIGNING_SECRET`: optional dedicated persistent key (32+ characters) for attachment preview/download URLs. When omitted, the application derives the attachment signing key from `API_KEY_ENCRYPTION_SECRET`.
+
+### Existing provider-key migration warning
+
+Older deployments used a process-generated encryption key when `API_KEY_ENCRYPTION_SECRET` was blank. Such ciphertext cannot be decrypted after the process that created it has restarted. Set the persistent secret before saving new provider keys. Re-enter any provider API keys that were saved by an earlier process without a persistent secret.
+
+## Provider usage and billing controls
+
+- Auto and multi-model orchestration executes only catalog models explicitly marked with `autoRunAllowed: true`. A missing flag means the model is not eligible for automatic execution.
+- Manual and Compare modes ask for one-turn confirmation before calling external providers whose catalog tier is limited-free or paid-only. A limited-free plan can still consume account quota or become billable depending on the provider's plan and balance.
+- The server validates the same confirmation. A browser checkbox or confirmation dialog is not the only guard.
+- Video Studio requires a separate one-generation confirmation for every provider tier except `completely_free`. The confirmation is not saved as a standing authorization.
+- Chat does not automatically start a promotional-credit or paid video provider. Use Video Studio for those providers.
+
+## Video storage and provider retention
+
+- Local MP4 files are stored in `VIDEO_STORAGE_DIR` with restrictive directory/file permissions. Configure a persistent volume; otherwise files may disappear when a container is replaced.
+- Replicate output URLs are archived only from `replicate.delivery`. Fal outputs are archived only from `fal.media`. Every redirect is revalidated, DNS must resolve to public addresses, content is streamed with a 100 MB cap, and the local copy is served through a user/job-bound signed URL.
+- Hugging Face returns video bytes directly and those bytes are saved locally.
+- SiliconFlow currently returns a temporary result URL. Its output host is not yet on the automatic archival allowlist, so the job keeps the provider URL; download important videos promptly. Do not add a broad host wildcard without confirming the provider's actual output domains.
+- Fal LTX-2.3 image-to-video first uploads the selected reference image to Fal CDN using the user's Fal key. The upload is configured to expire after one hour. Fal CDN links are publicly accessible during that period; the UI warns users before submission. Do not submit images that should not be shared with the provider.
+- Local video files are removed when the corresponding job is deleted. Back up the mounted volume according to the product's retention policy.
+
+## Verification
+
+Run locally:
+
+```bash
+bun install --frozen-lockfile
+bun run lint
+bun run test
+bun run build
+```
+
+GitHub Actions runs the same TypeScript, regression-test, and production-build checks on branch pushes and pull requests.
+
+The automated tests mock provider HTTP responses. They verify payload shapes, routing policy, URL restrictions, signed-media tokens, upload flow, and rate limits; they do not prove that a real provider account has credits or that a live generation succeeds.
