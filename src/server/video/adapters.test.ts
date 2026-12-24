@@ -103,6 +103,7 @@ test('fal LTX-2.3 T2V sends current frame, size, FPS and audio fields', async ()
   await withMockFetch(async (url, init) => {
     assert.equal(url, 'https://queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Key test-provider-key');
+    assert.equal(new Headers(init?.headers).get('X-Fal-Store-IO'), '0');
 
     const body = parseBody(init);
     assert.equal(body.prompt, baseInput.prompt);
