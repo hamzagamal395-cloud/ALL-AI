@@ -380,12 +380,36 @@ export const falVideoAdapter: VideoProviderAdapter = {
   id: 'fal',
 
   async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
+    const isLtx25Fast = input.apiModelId.startsWith('lightricks/ltx-2.5/');
     const isLtx23 = input.apiModelId.startsWith('fal-ai/ltx-2.3-22b/');
     const body: Record<string, unknown> = { prompt: input.prompt };
 
-    if (isLtx23) {
-      // Current LTX-2.3 endpoints share frame/size controls but use different
-      // endpoint paths and input fields for text, image, and source-video modes.
+    if (isLtx25Fast) {
+      // LTX-2.5 Fast uses duration/resolution/aspect_ratio enums, not the
+      // num_frames/video_size schema used by LTX-2.3.
+      const isImageEndpoint = input.apiModelId.includes('/image-to-video/');
+      if (isImageEndpoint !== (input.mode === 'image_to_video')) {
+        throw new Error('The selected LTX-2.5 endpoint does not match the requested video mode.');
+      }
+      if (input.mode === 'image_to_video') {
+        if (!input.referenceImageDataUrl) {
+          throw new Error('LTX-2.5 Image-to-Video requires a reference image.');
+        }
+        body['image_url'] = await uploadFalReferenceImage(
+          input.referenceImageDataUrl,
+          input.apiKey,
+        );
+      } else if (input.mode !== 'text_to_video') {
+        throw new Error('LTX-2.5 Fast currently supports text-to-video and image-to-video only in ALL AI.');
+      }
+
+      body['duration'] = input.durationSec;
+      body['resolution'] = input.resolution;
+      body['aspect_ratio'] = input.aspectRatio;
+      body['fps'] = 25;
+      body['generate_audio'] = true;
+    } else if (isLtx23) {
+      // Retain the legacy LTX-2.3 V2V path for existing model selections/jobs.
       body['num_frames'] = alignFrames(input.durationSec, 24, 1, 9, 481);
       body['video_size'] = falLtxVideoSize(input.aspectRatio);
       body['fps'] = 24;
