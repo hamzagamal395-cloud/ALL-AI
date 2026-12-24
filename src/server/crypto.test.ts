@@ -38,7 +38,7 @@ test('AES-256-GCM provider secrets round-trip with a persistent configured key',
 
     assert.notEqual(encrypted, plaintext);
     assert.equal(decryptSecret(encrypted), plaintext);
-    assert.match(maskSecretHint(plaintext), /^••••e$/);
+    assert.equal(maskSecretHint(plaintext), '••••vate');
   });
 });
 
@@ -49,9 +49,10 @@ test('tampered or malformed ciphertext is rejected without returning plaintext',
   }, () => {
     const encrypted = encryptSecret('provider-api-key-that-must-stay-private');
     const [iv, tag, data] = encrypted.split(':');
+    const tamperedData = `${data?.startsWith('A') ? 'B' : 'A'}${data?.slice(1)}`;
 
     assert.equal(decryptSecret('not-a-valid-ciphertext'), null);
-    assert.equal(decryptSecret(`${iv}:${tag?.slice(0, -1)}A:${data}`), null);
+    assert.equal(decryptSecret(`${iv}:${tag}:${tamperedData}`), null);
   });
 });
 
