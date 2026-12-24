@@ -77,7 +77,11 @@ test('rejects private and special-purpose IPv4 and IPv6 addresses', () => {
     'fd12::1',
     'fe80::1',
     'ff02::1',
+    '2001:2::1',
+    '2001:3::1',
     '2001:db8::1',
+    '2002:c000:0201::',
+    '3fff:0::1',
     '::ffff:127.0.0.1',
   ];
   for (const address of blocked) {
