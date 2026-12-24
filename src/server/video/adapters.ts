@@ -291,7 +291,7 @@ function mapReplicateStatus(s?: string): VideoJobStatus {
   return 'queued';
 }
 
-// Upload a reference image to fal CDN before invoking LTX-2.3 I2V.
+// Upload a reference image to fal CDN before invoking LTX-2.3 or LTX-2.5 I2V.
 // fal documents CDN URLs as the universal file-input format. The input file receives
 // a one-hour lifecycle so the public CDN URL does not persist indefinitely.
 async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise<string> {
