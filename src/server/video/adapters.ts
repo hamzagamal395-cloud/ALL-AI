@@ -414,7 +414,8 @@ export const huggingFaceVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${input.apiKey}`,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(120_000),
+      // Hugging Face video generation can take several minutes under load.
+      signal: AbortSignal.timeout(300_000),
     });
 
     if (!res.ok) {
