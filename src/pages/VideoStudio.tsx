@@ -938,7 +938,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                       <p className="text-[13px] text-[#9D95B4] max-w-md mx-auto tabular-nums">
                         {activeJob.isStitched && activeJob.clipCount
                           ? `Rendering ${activeJob.completedClips ?? 0} of ${activeJob.clipCount} clips, then stitching into one continuous ${activeJob.durationSec}s MP4 via ffmpeg.`
-                          : 'Tracking real asynchronous job progress automatically every 4 seconds.'}
+                          : 'Tracking job progress automatically. Polling backs off from 5 to 20 seconds to respect provider rate limits.'}
                       </p>
                       <button
                         type="button"
