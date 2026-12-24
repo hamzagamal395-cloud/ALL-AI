@@ -128,7 +128,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
 
   // Keep selected model compatible with chosen mode
   const modelsForMode = useMemo(
-    () => models.filter((m) => m.supportedModes.includes(mode)),
+    () => models.filter((m) => m.activatable && m.supportedModes.includes(mode)),
     [models, mode],
   );
 
@@ -361,9 +361,9 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
         {MODE_TABS.map((t) => (
           <button
             key={t.id}
-            disabled={models.length > 0 && !models.some((m) => m.supportedModes.includes(t.id))}
+            disabled={models.length > 0 && !models.some((m) => m.activatable && m.supportedModes.includes(t.id))}
             title={
-              models.length > 0 && !models.some((m) => m.supportedModes.includes(t.id))
+              models.length > 0 && !models.some((m) => m.activatable && m.supportedModes.includes(t.id))
                 ? 'No configured integration currently supports this mode.'
                 : undefined
             }
