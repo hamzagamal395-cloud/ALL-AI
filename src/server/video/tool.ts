@@ -224,15 +224,21 @@ export async function runVideoToolFromChat(params: {
   const connectedVideoProviders = VIDEO_MODELS.filter(
     (m) =>
       m.providerId &&
-      !m.requiresPaidApproval &&
       m.providerId !== 'gemini' &&
       params.decryptedKeys.has(m.providerId as ThirdPartyProviderId),
   );
 
-  // Pick a compatible connected video model if available
+  // Chat messages do not have a dedicated per-generation billing confirmation control.
+  // Therefore, automatic chat dispatch is restricted to truly zero-cost hosted models.
+  // Trial-credit and paid models remain available from Video Studio, where each job
+  // requires an explicit one-time confirmation enforced again by the backend.
+  const chatSafeVideoProviders = connectedVideoProviders.filter(
+    (m) => m.pricingTier === 'completely_free',
+  );
+
   const preferredModel =
-    connectedVideoProviders.find((m) => m.supportedModes.includes(params.analysis.preferredMode)) ??
-    connectedVideoProviders.find((m) => m.supportedModes.includes('text_to_video')) ??
+    chatSafeVideoProviders.find((m) => m.supportedModes.includes(params.analysis.preferredMode)) ??
+    chatSafeVideoProviders.find((m) => m.supportedModes.includes('text_to_video')) ??
     null;
 
   // Case 1: Actual generation request + connected video provider + authenticated user
@@ -429,7 +435,9 @@ CRITICAL FACTS about this platform right now:
   6. **Pollinations.ai** — Verified live: video endpoints currently charge paid Pollen credits per video (not free zero-auth).
   7. **Self-hosted open-source** (HunyuanVideo / CogVideoX) — Completely free software on the user's own local GPU (16–24GB+ VRAM), no free hosted API.
 - User signed in status: ${typeof params.userId === 'number' ? 'Signed in' : 'Not signed in (Guest)'}.
-- If no video provider is connected yet, state honestly that **no permanently free unlimited video API currently exists**, then give the user 2 clear next steps: (a) connect a free-credit or prepaid key (SiliconFlow / Replicate / fal.ai / HF) in **Settings → Connected Providers**, or (b) explicitly approve enabling the built-in paid **Gemini Omni 1.2 Flash** engine.
+- Never launch a provider that may consume promotional credits or incur charges directly from chat. Chat has no explicit per-generation billing-confirmation UI. Send users to **Video Studio** for those models, where the backend requires a one-time confirmation for every generation.
+- Clearly distinguish a provider key being connected from a model being free. Promotional credits are not unlimited free access, and providers may charge after credits expire.
+- If no genuinely zero-cost hosted video provider is connected, explain that chat cannot launch a video job without per-job confirmation and direct the user to **Video Studio**.
 - Be honest, brief, clear, and helpful.`,
     prompt: params.userPrompt,
   });
