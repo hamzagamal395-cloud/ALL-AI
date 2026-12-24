@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createThirdPartyAdapter } from './openaiCompatible.ts';
+import { createThirdPartyAdapter, isThirdPartyProvider } from './openaiCompatible.ts';
 
 async function withMockFetch<T>(
   handler: (url: string, init?: RequestInit) => Promise<Response>,
@@ -83,6 +83,11 @@ test('Cohere v2 responses are parsed without changing the redirect policy', asyn
     });
     assert.equal(result.text, 'Cohere response.');
   });
+});
+
+test('SambaCloud is registered as a first-party supported third-party provider ID', () => {
+  assert.equal(isThirdPartyProvider('sambanova'), true);
+  assert.equal(isThirdPartyProvider('unknown-provider'), false);
 });
 
 test('SambaCloud uses the documented models endpoint for key verification', async () => {
