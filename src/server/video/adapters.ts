@@ -42,13 +42,23 @@ function alignFrames(durationSec: number, fps: number, step: number, min: number
   return Math.max(min, Math.min(max, aligned));
 }
 
-function assertAllowedHost(urlStr: string, allowedHosts: string[]): URL {
+function assertAllowedHost(
+  urlStr: string,
+  allowedHosts: string[],
+  allowSubdomains = false,
+): URL {
   const parsed = new URL(urlStr);
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Upstream provider URL must use HTTPS.');
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new Error('Upstream provider URL must use HTTPS without embedded credentials.');
   }
-  const hostname = parsed.hostname.toLowerCase();
-  if (!allowedHosts.some((h) => hostname === h || hostname.endsWith(`.${h}`))) {
+
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  const allowed = allowedHosts.some((rawHost) => {
+    const host = rawHost.toLowerCase();
+    return hostname === host || (allowSubdomains && hostname.endsWith(`.${host}`));
+  });
+
+  if (!allowed) {
     throw new Error(`Blocked unexpected upstream host: ${hostname}`);
   }
   return parsed;
@@ -336,8 +346,8 @@ async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise
   }
 
   // Only send the image bytes to fal's CDN upload host, never to an arbitrary URL.
-  const uploadUrl = assertAllowedHost(initData.upload_url, ['fal.media']);
-  const fileUrl = assertAllowedHost(initData.file_url, ['fal.media']);
+  const uploadUrl = assertAllowedHost(initData.upload_url, ['fal.media'], true);
+  const fileUrl = assertAllowedHost(initData.file_url, ['fal.media'], true);
   const uploadResponse = await fetch(uploadUrl, {
     method: 'PUT',
     headers: { 'Content-Type': mimeType },
