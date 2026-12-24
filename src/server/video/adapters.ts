@@ -102,6 +102,7 @@ export const siliconFlowVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${input.apiKey}`,
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
 
@@ -137,6 +138,7 @@ export const siliconFlowVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({ requestId: externalJobId }),
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -204,6 +206,7 @@ export const replicateVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${input.apiKey}`,
       },
       body: JSON.stringify({ input: modelInput }),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
 
@@ -250,6 +253,7 @@ export const replicateVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${apiKey}`,
         Accept: 'application/json',
       },
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -328,6 +332,7 @@ async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise
         content_type: mimeType,
         file_name: `all-ai-reference-${crypto.randomUUID()}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice('image/'.length)}`,
       }),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     },
   );
@@ -352,6 +357,7 @@ async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise
     method: 'PUT',
     headers: { 'Content-Type': mimeType },
     body: imageBuffer,
+    redirect: 'error',
     signal: AbortSignal.timeout(60_000),
   });
 
@@ -425,6 +431,7 @@ export const falVideoAdapter: VideoProviderAdapter = {
         }),
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
 
@@ -463,6 +470,7 @@ export const falVideoAdapter: VideoProviderAdapter = {
     const stRes = await fetch(statusUrl, {
       method: 'GET',
       headers: { Authorization: `Key ${apiKey}` },
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -480,6 +488,7 @@ export const falVideoAdapter: VideoProviderAdapter = {
       const outRes = await fetch(safeResponseUrl, {
         method: 'GET',
         headers: { Authorization: `Key ${apiKey}` },
+        redirect: 'error',
         signal: AbortSignal.timeout(15_000),
       });
       if (!outRes.ok) {
@@ -529,6 +538,7 @@ export const huggingFaceVideoAdapter: VideoProviderAdapter = {
       },
       body: JSON.stringify(payload),
       // Hugging Face video generation can take several minutes under load.
+      redirect: 'error',
       signal: AbortSignal.timeout(300_000),
     });
 
