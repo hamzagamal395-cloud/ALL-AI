@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
 import multer from 'multer';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
@@ -89,7 +89,6 @@ import { serializeJobRow as serializeVideoJob } from './src/server/video/tool.ts
 import type { OrchestrationMode, ThirdPartyProviderId } from './src/types/ecosystem.ts';
 import type { VideoModelWithStatus } from './src/types/video.ts';
 
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
