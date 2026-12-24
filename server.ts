@@ -80,6 +80,7 @@ import {
 } from './src/server/video/stitcher.ts';
 import {
   deleteLocalVideo,
+  downloadRemoteVideoBuffer,
   isSafeRemoteVideoUrlResolved,
   resolveSafeVideoPath,
   saveVideoBuffer,
@@ -1393,6 +1394,24 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
           status: 'succeeded',
         });
         if (updated) finalRow = updated;
+      } else if (submitted.status === 'succeeded' && submitted.outputVideoUrl) {
+        // Persist immediate provider outputs locally so CDN URLs do not become
+        // the only copy in a user's video history.
+        try {
+          const downloaded = await downloadRemoteVideoBuffer(submitted.outputVideoUrl);
+          const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            localFilename: filename,
+            outputVideoUrl: null,
+            status: 'succeeded',
+          });
+          if (updated) finalRow = updated;
+        } catch (downloadError) {
+          console.warn(
+            'Video rendered successfully but could not be cached locally:',
+            downloadError,
+          );
+        }
       }
     }
 
@@ -1540,12 +1559,38 @@ app.get('/api/video/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
         }
       } else if (adapter?.poll && apiKey) {
         const polled = await adapter.poll(apiKey, row.externalJobId, row.pollUrl);
-        const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
-          status: polled.status,
-          outputVideoUrl: polled.outputVideoUrl ?? row.outputVideoUrl,
-          errorMessage: polled.errorMessage ?? row.errorMessage,
-        });
-        if (updated) row = updated;
+        const outputUrl = polled.outputVideoUrl ?? row.outputVideoUrl;
+
+        if (polled.status === 'succeeded' && outputUrl && !row.localFilename) {
+          try {
+            const downloaded = await downloadRemoteVideoBuffer(outputUrl);
+            const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+            const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+              status: 'succeeded',
+              localFilename: filename,
+              outputVideoUrl: null,
+              errorMessage: null,
+            });
+            if (updated) row = updated;
+          } catch (downloadError) {
+            // Keep the provider URL playable if archival fails; do not turn a
+            // successful generation into a failed job because of storage trouble.
+            console.warn('Could not cache completed provider video locally:', downloadError);
+            const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+              status: 'succeeded',
+              outputVideoUrl: outputUrl,
+              errorMessage: polled.errorMessage ?? row.errorMessage,
+            });
+            if (updated) row = updated;
+          }
+        } else {
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            status: polled.status,
+            outputVideoUrl: outputUrl,
+            errorMessage: polled.errorMessage ?? row.errorMessage,
+          });
+          if (updated) row = updated;
+        }
       }
     }
 
