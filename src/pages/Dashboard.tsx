@@ -137,7 +137,7 @@ export function Dashboard({
             {AI_CATEGORIES.length}
           </div>
           <div className="mt-0.5 text-[12px] text-[#6D6682] dark:text-[#8E86A6]">
-            Verified free access tiers
+            Browse models by task and capability
           </div>
         </div>
         <div className="bg-[#FFFFFF] dark:bg-[#0E0C14] p-5">
@@ -299,7 +299,7 @@ export function Dashboard({
       {/* Popular AI Tools */}
       <section className="space-y-4">
         <h2 className="text-[20px] font-semibold text-[#14111D] dark:text-white">
-          Popular Free AI Tools
+          Popular AI Tools
         </h2>
         <div className="divide-y divide-[#E6E2F0] dark:divide-[#1C1728] rounded-xl border border-[#E1DCEB] dark:border-[#1E192B] bg-[#FFFFFF] dark:bg-[#0E0C14] overflow-hidden">
           {popularModels.map((model) => (
