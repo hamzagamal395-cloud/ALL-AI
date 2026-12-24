@@ -80,7 +80,7 @@ import {
 } from './src/server/video/stitcher.ts';
 import {
   deleteLocalVideo,
-  isSafeRemoteVideoUrl,
+  isSafeRemoteVideoUrlResolved,
   resolveSafeVideoPath,
   saveVideoBuffer,
   verifySignedMediaToken,
@@ -1262,7 +1262,7 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
       });
       return;
     }
-    if (!isSafeRemoteVideoUrl(data.sourceVideoUrl)) {
+    if (!(await isSafeRemoteVideoUrlResolved(data.sourceVideoUrl))) {
       res.status(400).json({ error: 'Source video URL must be a public HTTPS URL without embedded credentials or private IP addresses.' });
       return;
     }
