@@ -51,6 +51,13 @@ Older deployments used a process-generated encryption key when `API_KEY_ENCRYPTI
 - ALL AI sends `X-Fal-Object-Lifecycle-Preference` with a seven-day expiry on generated outputs, and a one-hour expiry on uploaded reference images. Fal CDN files are publicly accessible during their retention window. ALL AI downloads fal outputs to private local storage after completion when the user is polling the job. If the app is not running/polling, do not assume the remote URL has already been archived.
 - Local video files are removed when the corresponding job is deleted. Back up the mounted volume according to the product's retention policy.
 
+## SambaCloud free-tier provider
+
+- SambaCloud is connected through the OpenAI-compatible API at `https://api.sambanova.ai/v1`.
+- The current no-card free tier documents `gpt-oss-120b` and `gemma-4-31B-it) at 20 RPM, 20 requests/day, and 200,000 tokens/day per model.
+- These models are preview offerings; model availability and quotas can change. The directory marks them as limited-free and requires one-turn usage acknowledgement. Do not enable automatic routing for them.
+- Save a SambaCloud API key in Settings → Connected Providers. Higher service tiers or changes to the provider account may be billable; review the provider dashboard before use.
+
 ## Verification
 
 Run locally:
