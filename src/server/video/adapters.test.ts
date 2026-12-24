@@ -190,6 +190,48 @@ test('fal LTX-2.3 I2V uploads the reference image to its CDN and sends the retur
   });
 });
 
+test('fal image upload rejects unsupported or malformed image data before network access', async () => {
+  let fetchCalled = false;
+  await withMockFetch(async () => {
+    fetchCalled = true;
+    return new Response('{}', { status: 500 });
+  }, async () => {
+    await assert.rejects(
+      falVideoAdapter.submit({
+        ...baseInput,
+        apiModelId: 'fal-ai/ltx-2.3-22b/image-to-video',
+        mode: 'image_to_video',
+        referenceImageDataUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+      }),
+      /valid PNG, JPEG, or WEBP/,
+    );
+  });
+  assert.equal(fetchCalled, false);
+});
+
+test('fal image upload refuses an upload URL outside the fal CDN host', async () => {
+  let callCount = 0;
+  await withMockFetch(async (url) => {
+    callCount += 1;
+    assert.equal(url, 'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3');
+    return new Response(JSON.stringify({
+      upload_url: 'https://attacker.example/upload',
+      file_url: 'https://v3b.fal.media/files/reference.png',
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    await assert.rejects(
+      falVideoAdapter.submit({
+        ...baseInput,
+        apiModelId: 'fal-ai/ltx-2.3-22b/image-to-video',
+        mode: 'image_to_video',
+        referenceImageDataUrl: 'data:image/png;base64,aGVsbG8=',
+      }),
+      /Blocked unexpected upstream host/,
+    );
+  });
+  assert.equal(callCount, 1);
+});
+
 test('fal LTX-2.3 V2V requires and passes a source video URL', async () => {
   const source = 'https://cdn.example.com/source.mp4';
   await withMockFetch(async (url, init) => {
