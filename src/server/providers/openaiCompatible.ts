@@ -16,6 +16,7 @@ interface OpenAiCompatConfig {
   requestTimeoutMs?: number;
   asyncPollIntervalMs?: number;
   asyncPollMaxAttempts?: number;
+  asyncPollHeaders?: Record<string, string>;
   format: 'openai' | 'cohere_v2';
 }
 
@@ -93,7 +94,8 @@ const PROVIDER_ENDPOINTS: Record<ThirdPartyProviderId, OpenAiCompatConfig> = {
     asyncStatusUrlTemplate: 'https://integrate.api.nvidia.com/v1/status/{requestId}',
     requestTimeoutMs: 90_000,
     asyncPollIntervalMs: 2_000,
-    asyncPollMaxAttempts: 40,
+    asyncPollMaxAttempts: 12,
+    asyncPollHeaders: { 'NVCF-POLL-SECONDS': '5' },
     format: 'openai',
   },
 };
@@ -230,6 +232,7 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
             headers: {
               Authorization: `Bearer ${key}`,
               Accept: 'application/json',
+              ...(cfg.asyncPollHeaders ?? {}),
             },
             redirect: 'error',
             signal,
