@@ -107,6 +107,31 @@ test('provider 429 errors include the provider retry-after hint without assuming
   });
 });
 
+test('SambaCloud 429 errors expose documented daily quota headers', async () => {
+  await withMockFetch(async () => new Response(JSON.stringify({
+    error: { message: 'Daily request limit reached.' },
+  }), {
+    status: 429,
+    headers: {
+      'x-ratelimit-limit-requests': '20',
+      'x-ratelimit-remaining-requests': '0',
+      'x-ratelimit-reset-requests': '42s',
+      'x-ratelimit-limit-requests-day': '20',
+      'x-ratelimit-remaining-requests-day': '0',
+      'x-ratelimit-reset-requests-day': '3h',
+    },
+  }), async () => {
+    await assert.rejects(
+      createThirdPartyAdapter('sambanova').generate({
+        modelId: 'gpt-oss-120b',
+        prompt: 'Hello',
+        apiKey: 'test-sambanova-key',
+      }),
+      /daily quota resets in 3h.*0 daily requests remaining/,
+    );
+  });
+});
+
 test('provider 402 errors identify credit or billing requirements', async () => {
   await withMockFetch(async () => new Response(JSON.stringify({
     error: { message: 'Insufficient credits.' },
