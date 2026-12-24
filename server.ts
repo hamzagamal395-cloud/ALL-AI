@@ -367,13 +367,21 @@ async function resolveAttachmentInputs(
 app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
   uploadMiddleware.array('files', MAX_UPLOAD_FILES)(req, res, async (multerErr) => {
     if (multerErr) {
+      const partialFiles = (req.files as Express.Multer.File[] | undefined) ?? [];
+      await Promise.all(
+        partialFiles.map((file) => fs.promises.unlink(file.path).catch(() => {})),
+      );
+
       const msg =
         multerErr instanceof multer.MulterError && multerErr.code === 'LIMIT_FILE_SIZE'
           ? 'File exceeds the 20 MB maximum upload size.'
           : multerErr instanceof multer.MulterError && multerErr.code === 'LIMIT_FILE_COUNT'
             ? 'You can upload up to 5 files at once.'
-            : multerErr.message || 'Upload failed.';
-      res.status(400).json({ error: msg });
+            : multerErr instanceof multer.MulterError &&
+                ['LIMIT_FIELD_COUNT', 'LIMIT_FIELD_VALUE', 'LIMIT_PART_COUNT', 'LIMIT_HEADER_PAIRS'].includes(multerErr.code)
+              ? 'Multipart request contains too many fields or headers.'
+              : multerErr.message || 'Upload failed.';
+      res.status(multerErr instanceof multer.MulterError ? 413 : 400).json({ error: msg });
       return;
     }
 
@@ -546,6 +554,11 @@ app.get('/api/attachments/:id/file', async (req: AuthRequest, res) => {
     const totalSize = stat.size;
     const safeDownloadName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
 
+    // Attachment URLs contain bearer-style HMAC tokens; never let shared caches persist them.
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
     res.setHeader('Content-Type', mimeType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Accept-Ranges', 'bytes');
@@ -1689,6 +1702,12 @@ app.get('/api/video/media/:id', async (req: AuthRequest, res) => {
       res.status(401).json({ error: 'Unauthorized video access.' });
       return;
     }
+
+    // Signed media URLs are bearer credentials, so prevent shared/browser cache reuse.
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
 
     const safePath = resolveSafeVideoPath(row.localFilename);
     if (!fs.existsSync(safePath)) {
