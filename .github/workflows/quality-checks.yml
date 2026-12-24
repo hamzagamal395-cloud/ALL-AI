@@ -14,7 +14,9 @@ permissions:
 
 # Cancel superseded runs on the same branch/PR so CI spends time on the newest commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Use the source branch for both push and pull_request events so duplicate
+  # runs for the same branch cancel one another.
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
