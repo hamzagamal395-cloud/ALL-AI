@@ -313,6 +313,8 @@ export async function submitVideoJobApi(params: {
   resolution: VideoResolution;
   referenceImageDataUrl?: string;
   sourceVideoUrl?: string;
+  /** Per-generation consent for any provider that may consume credits or incur charges. */
+  confirmPotentialCharges?: boolean;
 }): Promise<VideoJobRecord> {
   const res = await authFetch('/api/video/jobs', {
     method: 'POST',
