@@ -10,7 +10,7 @@ export type VideoPricingTier =
 
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
 
-export type VideoResolution = '480p' | '540p' | '720p' | '1080p';
+export type VideoResolution = '480p' | '540p' | '720p' | '1080p' | '1440p' | '2160p';
 
 export type VideoJobStatus = 'queued' | 'processing' | 'succeeded' | 'failed' | 'canceled';
 
@@ -46,6 +46,8 @@ export interface VideoModelSpec {
   nativeDurationsSec: number[];
   /** All selectable durations in the UI (includes multi-clip stitched lengths when supported). */
   durationsSec: number[];
+  /** Optional resolution-specific duration constraints for providers with resolution-dependent limits. */
+  durationsByResolution?: Partial<Record<VideoResolution, number[]>>;
   maxNativeDurationSec: number;
   fps: number;
   supportsMultiClipStitch: boolean;
