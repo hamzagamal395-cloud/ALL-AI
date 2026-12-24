@@ -401,6 +401,7 @@ export function Workspace({
     promptText: string;
     attachmentsToSend: ChatAttachmentRecord[];
     priorMessages: ChatMessageRecord[];
+    clearComposer?: boolean;
   }) => {
     const { promptText, attachmentsToSend, priorMessages } = params;
     const trimmed = promptText.trim();
@@ -423,6 +424,12 @@ export function Workspace({
       const accepted = await requestProviderUsageConfirmation(providerUsageNames);
       if (!accepted) return;
       confirmProviderUsage = true;
+    }
+
+    // Keep the draft and pending files intact until any one-turn billing consent is accepted.
+    if (params.clearComposer) {
+      setInput('');
+      setPendingAttachments([]);
     }
 
     setError(null);
@@ -559,12 +566,11 @@ export function Workspace({
     const text = (promptOverride ?? input).trim();
     if (!text || sending || uploadingFiles) return;
     const toSend = [...pendingAttachments];
-    setInput('');
-    setPendingAttachments([]);
     await executeStreamTurn({
       promptText: text,
       attachmentsToSend: toSend,
       priorMessages: messages,
+      clearComposer: true,
     });
   };
 
