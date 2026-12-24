@@ -32,6 +32,14 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
+  // The API router runs optionalAuth before route handlers. Reuse that verified
+  // Firebase identity and database row instead of verifying the same JWT and
+  // performing a second get-or-create query for every protected request.
+  if (req.user && req.dbUser) {
+    next();
+    return;
+  }
+
   try {
     const decoded = await resolveToken(req);
     if (!decoded) {
