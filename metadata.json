@@ -1,0 +1,6 @@
+{
+  "name": "ALL AI",
+  "description": "The unified AI ecosystem bringing together free AI models across 12 domains under one intelligent central orchestration assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

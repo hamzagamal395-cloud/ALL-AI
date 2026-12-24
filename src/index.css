@@ -1,0 +1,212 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian-950: #07060a;
+  --color-obsidian-900: #0e0c14;
+  --color-obsidian-850: #14111d;
+  --color-obsidian-800: #1a1626;
+  --color-obsidian-700: #262035;
+  --color-obsidian-600: #362e4b;
+
+  --color-violet-accent: #8b5cf6;
+  --color-violet-accent-hover: #7c3aed;
+  --color-violet-muted: #a78bfa;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-[#F6F5FA] text-[#14111D] dark:bg-[#07060A] dark:text-[#F1EFF7] transition-colors duration-200;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .dark body,
+  .dark p,
+  .dark span {
+    letter-spacing: 0.005em;
+  }
+
+  :focus-visible {
+    outline: 2px solid #8b5cf6;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for obsidian workspace */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 92, 246, 0.38);
+}
+
+/* Markdown prose rendering inside Central AI Workspace */
+.ai-markdown {
+  @apply text-[15px] leading-relaxed text-[#242030] dark:text-[#E5E2EE] space-y-3;
+}
+.ai-markdown h1 {
+  @apply text-xl font-semibold text-[#14111D] dark:text-white mt-5 mb-2;
+}
+.ai-markdown h2 {
+  @apply text-lg font-semibold text-[#14111D] dark:text-white mt-4 mb-2;
+}
+.ai-markdown h3 {
+  @apply text-base font-semibold text-[#14111D] dark:text-white mt-3 mb-1.5;
+}
+.ai-markdown ul {
+  @apply list-disc pl-5 space-y-1.5;
+}
+.ai-markdown ol {
+  @apply list-decimal pl-5 space-y-1.5;
+}
+.ai-markdown strong {
+  @apply font-semibold text-[#14111D] dark:text-white;
+}
+.ai-markdown a {
+  @apply text-violet-700 dark:text-violet-400 underline underline-offset-2 hover:text-violet-600 dark:hover:text-violet-300;
+}
+.ai-markdown code {
+  @apply font-mono text-[13px] px-1.5 py-0.5 rounded bg-[#EAE6F4] dark:bg-[#1E192D] text-violet-800 dark:text-violet-300;
+}
+.ai-markdown pre {
+  @apply font-mono text-[13px] p-4 rounded-lg bg-[#14111D] text-[#EDE9F6] overflow-x-auto border border-[#262035];
+}
+.ai-markdown pre code {
+  @apply bg-transparent p-0 text-[#EDE9F6];
+}
+.ai-markdown table {
+  @apply w-full border-collapse text-sm my-3;
+}
+.ai-markdown th {
+  @apply text-left font-semibold px-3 py-2 border-b border-[#DCD7E9] dark:border-[#2A233D] text-[#14111D] dark:text-white;
+}
+.ai-markdown td {
+  @apply px-3 py-2 border-b border-[#E8E4F1] dark:border-[#1E192D];
+}
+.ai-markdown blockquote {
+  @apply pl-4 italic text-[#544E68] dark:text-[#A9A2BE] border border-[#E1DCEB] dark:border-[#262035] rounded-lg py-2 pr-3 bg-[#EFECF6] dark:bg-[#120F1B];
+}
+
+/* Remove double padding inside custom CodeBlock wrapper */
+.ai-markdown .code-block-shell pre {
+  @apply m-0 border-0 rounded-none bg-transparent p-4;
+}
+
+/* Subtle obsidian-violet syntax highlighting (highlight.js) */
+.hljs {
+  color: #e9e4f5;
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #7e7399;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst {
+  color: #c4b5fd;
+  font-weight: 500;
+}
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp {
+  color: #86efac;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag .hljs-attr {
+  color: #fcd34d;
+}
+.hljs-title,
+.hljs-section,
+.hljs-selector-id,
+.hljs-function .hljs-title {
+  color: #93c5fd;
+}
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in,
+.hljs-builtin-name {
+  color: #f9a8d4;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-name {
+  color: #a5b4fc;
+}
+.hljs-meta {
+  color: #67e8f9;
+}
+.hljs-deletion {
+  color: #fda4af;
+}
+.hljs-addition {
+  color: #86efac;
+}
+
+@keyframes msgFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-msg-in {
+  animation: msgFadeSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes caretBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.streaming-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  vertical-align: -0.15em;
+  margin-left: 2px;
+  background-color: #8b5cf6;
+  animation: caretBlink 0.9s steps(1) infinite;
+}

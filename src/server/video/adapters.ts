@@ -1,0 +1,455 @@
+import type { VideoAspectRatio, VideoJobStatus, VideoResolution } from '../../types/video.ts';
+import type { VideoPollOutput, VideoProviderAdapter, VideoSubmitInput, VideoSubmitOutput } from './types.ts';
+
+function aspectToSiliconFlowSize(aspect: VideoAspectRatio, resolution: VideoResolution): string {
+  if (resolution === '480p') {
+    if (aspect === '9:16') return '480x832';
+    if (aspect === '1:1') return '640x640';
+    return '832x480';
+  }
+  if (aspect === '9:16') return '720x1280';
+  if (aspect === '1:1') return '960x960';
+  return '1280x720';
+}
+
+const REPLICATE_LTX_FRAME_STEPS: Array<{ sec: number; frames: number }> = [
+  { sec: 4, frames: 97 },
+  { sec: 5, frames: 129 },
+  { sec: 7, frames: 161 },
+  { sec: 8, frames: 193 },
+  { sec: 9, frames: 225 },
+  { sec: 11, frames: 257 },
+];
+
+function snapReplicateLtxFrames(durationSec: number): number {
+  let best = REPLICATE_LTX_FRAME_STEPS[0];
+  let bestDiff = Math.abs(durationSec - best.sec);
+  for (const step of REPLICATE_LTX_FRAME_STEPS) {
+    const diff = Math.abs(durationSec - step.sec);
+    if (diff < bestDiff) {
+      best = step;
+      bestDiff = diff;
+    }
+  }
+  return best.frames;
+}
+
+function alignFrames(durationSec: number, fps: number, step: number, min: number, max: number): number {
+  const raw = Math.round(durationSec * fps);
+  const aligned = Math.round((raw - 1) / step) * step + 1;
+  return Math.max(min, Math.min(max, aligned));
+}
+
+function assertAllowedHost(urlStr: string, allowedHosts: string[]): URL {
+  const parsed = new URL(urlStr);
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Upstream provider URL must use HTTPS.');
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!allowedHosts.some((h) => hostname === h || hostname.endsWith(`.${h}`))) {
+    throw new Error(`Blocked unexpected upstream host: ${hostname}`);
+  }
+  return parsed;
+}
+
+async function readErrorBody(res: Response): Promise<string> {
+  try {
+    const json = (await res.json()) as {
+      error?: string | { message?: string };
+      detail?: string;
+      message?: string;
+    };
+    if (typeof json.error === 'string') return json.error;
+    if (json.error?.message) return json.error.message;
+    if (json.detail) return json.detail;
+    if (json.message) return json.message;
+    return `HTTP ${res.status}`;
+  } catch {
+    return `HTTP ${res.status}`;
+  }
+}
+
+// 1. SiliconFlow Adapter (async submit + poll for Wan 2.2 T2V / I2V)
+export const siliconFlowVideoAdapter: VideoProviderAdapter = {
+  id: 'siliconflow',
+
+  async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
+    const body: Record<string, unknown> = {
+      model: input.apiModelId,
+      prompt: input.prompt,
+      image_size: aspectToSiliconFlowSize(input.aspectRatio, input.resolution),
+    };
+    if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
+      body['image'] = input.referenceImageDataUrl;
+    }
+
+    const res = await fetch('https://api.siliconflow.com/v1/video/submit', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${input.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!res.ok) {
+      const detail = await readErrorBody(res);
+      if (res.status === 402) {
+        throw new Error(`SiliconFlow credits exhausted: ${detail}`);
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('SiliconFlow rejected your API key. Update it in Settings > Connected Providers.');
+      }
+      throw new Error(`SiliconFlow video submit failed: ${detail.slice(0, 220)}`);
+    }
+
+    const data = (await res.json()) as { requestId?: string; request_id?: string };
+    const reqId = data.requestId || data.request_id;
+    if (!reqId) {
+      throw new Error('SiliconFlow did not return a valid job requestId.');
+    }
+
+    return {
+      status: 'queued',
+      externalJobId: reqId,
+      pollUrl: 'https://api.siliconflow.com/v1/video/status',
+    };
+  },
+
+  async poll(apiKey: string, externalJobId: string): Promise<VideoPollOutput> {
+    const res = await fetch('https://api.siliconflow.com/v1/video/status', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ requestId: externalJobId }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!res.ok) {
+      const detail = await readErrorBody(res);
+      return { status: 'failed', errorMessage: `SiliconFlow poll error: ${detail}` };
+    }
+
+    const data = (await res.json()) as {
+      status?: string;
+      reason?: string;
+      results?: { videos?: { url?: string }[] };
+    };
+
+    const st = (data.status || '').toLowerCase();
+    if (st === 'succeed' || st === 'succeeded' || st === 'completed') {
+      const url = data.results?.videos?.[0]?.url ?? null;
+      if (!url) {
+        return { status: 'failed', errorMessage: 'Provider completed job without a video URL.' };
+      }
+      return { status: 'succeeded', outputVideoUrl: url };
+    }
+    if (st === 'failed' || st === 'error') {
+      return { status: 'failed', errorMessage: data.reason || 'SiliconFlow video generation failed.' };
+    }
+    if (st === 'inqueue' || st === 'queued') {
+      return { status: 'queued' };
+    }
+    return { status: 'processing' };
+  },
+};
+
+// 2. Replicate Adapter (async prediction submit + poll)
+export const replicateVideoAdapter: VideoProviderAdapter = {
+  id: 'replicate',
+
+  async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
+    const isLtx = input.apiModelId.includes('ltx-video');
+    const modelInput: Record<string, unknown> = {
+      prompt: input.prompt,
+      aspect_ratio: input.aspectRatio,
+    };
+
+    if (isLtx) {
+      modelInput['length'] = snapReplicateLtxFrames(input.durationSec);
+      if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
+        modelInput['image'] = input.referenceImageDataUrl;
+      }
+    } else {
+      modelInput['resolution'] = input.resolution;
+      modelInput['frames_per_second'] = 16;
+      modelInput['num_frames'] = alignFrames(input.durationSec, 16, 4, 49, 129);
+      if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
+        modelInput['image'] = input.referenceImageDataUrl;
+      }
+    }
+
+    const endpoint = `https://api.replicate.com/v1/models/${input.apiModelId}/predictions`;
+    assertAllowedHost(endpoint, ['api.replicate.com']);
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${input.apiKey}`,
+      },
+      body: JSON.stringify({ input: modelInput }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!res.ok) {
+      const detail = await readErrorBody(res);
+      if (res.status === 402) {
+        throw new Error(`Replicate requires active prepaid credits for this model: ${detail}`);
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('Replicate rejected your API token. Update it in Settings > Connected Providers.');
+      }
+      throw new Error(`Replicate video submit failed: ${detail.slice(0, 220)}`);
+    }
+
+    const pred = (await res.json()) as {
+      id?: string;
+      status?: string;
+      urls?: { get?: string };
+      output?: string | string[];
+      error?: string;
+    };
+
+    if (!pred.id) {
+      throw new Error('Replicate did not return a prediction ID.');
+    }
+
+    const directOutput = Array.isArray(pred.output) ? pred.output[0] : pred.output;
+    return {
+      status: mapReplicateStatus(pred.status),
+      externalJobId: pred.id,
+      pollUrl: pred.urls?.get ?? `https://api.replicate.com/v1/predictions/${pred.id}`,
+      outputVideoUrl: typeof directOutput === 'string' ? directOutput : null,
+      errorMessage: pred.error ?? null,
+    };
+  },
+
+  async poll(apiKey: string, externalJobId: string, pollUrl?: string | null): Promise<VideoPollOutput> {
+    const rawUrl = pollUrl || `https://api.replicate.com/v1/predictions/${encodeURIComponent(externalJobId)}`;
+    const safeUrl = assertAllowedHost(rawUrl, ['api.replicate.com']);
+
+    const res = await fetch(safeUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!res.ok) {
+      const detail = await readErrorBody(res);
+      return { status: 'failed', errorMessage: `Replicate poll error: ${detail}` };
+    }
+
+    const pred = (await res.json()) as {
+      status?: string;
+      output?: string | string[] | null;
+      error?: string | null;
+    };
+    const status = mapReplicateStatus(pred.status);
+    if (status === 'succeeded') {
+      const outUrl = Array.isArray(pred.output) ? pred.output[0] : pred.output;
+      if (typeof outUrl !== 'string' || !outUrl) {
+        return { status: 'failed', errorMessage: 'Replicate succeeded without returning a video URL.' };
+      }
+      return { status: 'succeeded', outputVideoUrl: outUrl };
+    }
+    if (status === 'failed' || status === 'canceled') {
+      return { status, errorMessage: pred.error || 'Replicate prediction failed.' };
+    }
+    return { status };
+  },
+};
+
+function mapReplicateStatus(s?: string): VideoJobStatus {
+  const st = (s || '').toLowerCase();
+  if (st === 'succeeded') return 'succeeded';
+  if (st === 'failed') return 'failed';
+  if (st === 'canceled') return 'canceled';
+  if (st === 'processing') return 'processing';
+  return 'queued';
+}
+
+// 3. fal.ai Queue Adapter (async submit + poll + result fetch)
+export const falVideoAdapter: VideoProviderAdapter = {
+  id: 'fal',
+
+  async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
+    const isLtx = input.apiModelId.includes('ltx-video');
+    const body: Record<string, unknown> = {
+      prompt: input.prompt,
+      aspect_ratio: input.aspectRatio,
+      resolution: input.resolution,
+    };
+    if (isLtx) {
+      body['frame_rate'] = 24;
+      body['num_frames'] = alignFrames(input.durationSec, 24, 8, 73, 481);
+    } else {
+      body['frames_per_second'] = 16;
+      body['num_frames'] = alignFrames(input.durationSec, 16, 4, 81, 241);
+    }
+    if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
+      body['image_url'] = input.referenceImageDataUrl;
+    }
+    if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
+      body['video_url'] = input.sourceVideoUrl;
+    }
+
+    const submitUrl = `https://queue.fal.run/${input.apiModelId}`;
+    assertAllowedHost(submitUrl, ['queue.fal.run']);
+
+    const res = await fetch(submitUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Key ${input.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!res.ok) {
+      const detail = await readErrorBody(res);
+      if (res.status === 402 || res.status === 403) {
+        throw new Error(`fal.ai access/billing required: ${detail}`);
+      }
+      throw new Error(`fal.ai queue submit failed: ${detail.slice(0, 220)}`);
+    }
+
+    const queued = (await res.json()) as {
+      request_id?: string;
+      status_url?: string;
+      response_url?: string;
+    };
+
+    if (!queued.request_id) {
+      throw new Error('fal.ai did not return a request_id.');
+    }
+
+    return {
+      status: 'queued',
+      externalJobId: queued.request_id,
+      pollUrl: queued.response_url ?? null,
+    };
+  },
+
+  async poll(apiKey: string, externalJobId: string, pollUrl?: string | null): Promise<VideoPollOutput> {
+    if (!pollUrl) {
+      return { status: 'failed', errorMessage: 'Missing fal.ai response URL for polling.' };
+    }
+    const safeResponseUrl = assertAllowedHost(pollUrl, ['queue.fal.run']);
+    const statusUrl = new URL(`${safeResponseUrl.toString().replace(/\/$/, '')}/status`);
+
+    const stRes = await fetch(statusUrl, {
+      method: 'GET',
+      headers: { Authorization: `Key ${apiKey}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!stRes.ok) {
+      const detail = await readErrorBody(stRes);
+      return { status: 'failed', errorMessage: `fal.ai status check failed: ${detail}` };
+    }
+
+    const stData = (await stRes.json()) as { status?: string; error?: string };
+    const status = (stData.status || '').toUpperCase();
+
+    if (status === 'IN_QUEUE') return { status: 'queued' };
+    if (status === 'IN_PROGRESS') return { status: 'processing' };
+    if (status === 'COMPLETED') {
+      const outRes = await fetch(safeResponseUrl, {
+        method: 'GET',
+        headers: { Authorization: `Key ${apiKey}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!outRes.ok) {
+        return { status: 'failed', errorMessage: 'fal.ai completed job but result fetch failed.' };
+      }
+      const outData = (await outRes.json()) as { video?: { url?: string }; url?: string };
+      const url = outData.video?.url ?? outData.url ?? null;
+      if (!url) {
+        return { status: 'failed', errorMessage: 'fal.ai result did not contain a video URL.' };
+      }
+      return { status: 'succeeded', outputVideoUrl: url };
+    }
+
+    return {
+      status: 'failed',
+      errorMessage: stData.error || `fal.ai job ended with status ${status || 'unknown'}.`,
+    };
+  },
+};
+
+// 4. Hugging Face Inference Router Adapter (synchronous binary video output)
+export const huggingFaceVideoAdapter: VideoProviderAdapter = {
+  id: 'huggingface',
+
+  async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
+    const endpoint = `https://router.huggingface.co/hf-inference/models/${input.apiModelId}`;
+    assertAllowedHost(endpoint, ['router.huggingface.co']);
+
+    const payload: Record<string, unknown> = {
+      inputs: input.prompt,
+      parameters: {
+        num_frames: alignFrames(input.durationSec, 16, 4, 49, 121),
+      },
+    };
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${input.apiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(120_000),
+    });
+
+    if (!res.ok) {
+      const detail = await readErrorBody(res);
+      if (res.status === 402) {
+        throw new Error(
+          'Hugging Face requires PRO or prepaid Inference Provider credits for text-to-video API calls.',
+        );
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('Hugging Face rejected your token. Update it in Settings > Connected Providers.');
+      }
+      throw new Error(`Hugging Face video request failed: ${detail.slice(0, 220)}`);
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const errJson = (await res.json()) as { error?: string };
+      throw new Error(errJson.error || 'Hugging Face did not return video bytes.');
+    }
+
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return {
+      status: 'succeeded',
+      externalJobId: null,
+      videoBuffer: buffer,
+      contentType: contentType || 'video/mp4',
+    };
+  },
+};
+
+export function getVideoAdapter(providerId: string): VideoProviderAdapter | null {
+  switch (providerId) {
+    case 'siliconflow':
+      return siliconFlowVideoAdapter;
+    case 'replicate':
+      return replicateVideoAdapter;
+    case 'fal':
+      return falVideoAdapter;
+    case 'huggingface':
+      return huggingFaceVideoAdapter;
+    default:
+      return null;
+  }
+}
