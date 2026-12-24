@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test src/server/video/storage.test.ts"
+    "test": "node --import tsx --test src/server/video/storage.test.ts src/server/middleware/rateLimit.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
