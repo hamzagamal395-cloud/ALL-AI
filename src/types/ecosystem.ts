@@ -12,7 +12,7 @@ export type CategoryId =
   | 'documents'
   | 'data';
 
-export type PricingTier = 'completely_free' | 'limited_free_tier';
+export type PricingTier = 'completely_free' | 'limited_free_tier' | 'paid_only';
 
 export type AccessType = 'api_and_web' | 'web_only' | 'open_weights';
 
