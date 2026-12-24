@@ -10,7 +10,7 @@ Set the following values in the hosting platform's server-side environment. Do n
   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
   ```
   Keep exactly the same value across deployments and restarts. It encrypts third-party provider keys and signs private video media URLs.
-- `VIDEO_STORAGE_DIR`: point this at a persistent mounted volume for generated MP4 files. The application defaults to `data/videos` under the working directory, but container filesystems may be ephemeral.
+- `VIDEO_STORAGE_DIR`: point this at a persistent mounted volume for generated MP4 files. For backward compatibility, the application defaults to the historical `/tmp/all-ai-videos` path; container temporary filesystems may be ephemeral.
 - `ATTACHMENT_SIGNING_SECRET`: optional dedicated persistent key (32+ characters) for attachment preview/download URLs. When omitted, the application derives the attachment signing key from `API_KEY_ENCRYPTION_SECRET`.
 
 ### Existing provider-key migration warning
