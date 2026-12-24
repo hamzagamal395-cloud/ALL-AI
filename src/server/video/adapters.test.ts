@@ -278,7 +278,7 @@ test('Replicate polling rejects API lookalike subdomains before sending the API 
     return new Response('{}', { status: 200 });
   }, async () => {
     await assert.rejects(
-      replicateVideoAdapter.poll(
+      replicateVideoAdapter.poll!(
         'test-provider-key',
         'prediction-123',
         'https://attacker.api.replicate.com/v1/predictions/prediction-123',
@@ -296,7 +296,7 @@ test('Replicate polling rejects credential-bearing API URLs', async () => {
     return new Response('{}', { status: 200 });
   }, async () => {
     await assert.rejects(
-      replicateVideoAdapter.poll(
+      replicateVideoAdapter.poll!(
         'test-provider-key',
         'prediction-123',
         'https://attacker:secret@api.replicate.com/v1/predictions/prediction-123',
@@ -314,7 +314,7 @@ test('Fal queue polling rejects queue lookalike subdomains before sending the AP
     return new Response('{}', { status: 200 });
   }, async () => {
     await assert.rejects(
-      falVideoAdapter.poll(
+      falVideoAdapter.poll!(
         'test-provider-key',
         'fal-request-123',
         'https://attacker.queue.fal.run/fal-ai/ltx-2.3-22b/text-to-video/requests/fal-request-123',
