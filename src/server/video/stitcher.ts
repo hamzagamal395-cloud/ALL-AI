@@ -3,7 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { VideoJobStatus } from '../../types/video.ts';
-import { isSafeRemoteVideoUrlResolved, readResponseBufferLimited } from './storage.ts';
+import {
+  ensureVideoStorageDirectory,
+  isSafeRemoteVideoUrlResolved,
+  readResponseBufferLimited,
+} from './storage.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -134,7 +138,7 @@ export async function concatLocalMp4Files(
     throw new Error('At least 2 clips are required to stitch a continuous video.');
   }
 
-  await fs.mkdir(STORAGE_DIR, { recursive: true, mode: 0o700 });
+  await ensureVideoStorageDirectory();
   const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, '');
   if (!safeId) {
     throw new Error('Invalid job ID for video stitching.');
@@ -157,7 +161,7 @@ export async function concatLocalMp4Files(
     .join('\n');
 
   try {
-    await fs.writeFile(listPath, `${listContent}\n`, 'utf8');
+    await fs.writeFile(listPath, `${listContent}\n`, { encoding: 'utf8', mode: 0o600 });
 
     // Attempt fast lossless stream copy first
     try {
@@ -212,6 +216,7 @@ export async function concatLocalMp4Files(
     }
 
     const stat = await fs.stat(outPath);
+    await fs.chmod(outPath, 0o600);
     if (stat.size === 0 || stat.size > MAX_STITCHED_BYTES) {
       await fs.unlink(outPath).catch(() => {});
       throw new Error('Stitched output video was empty or exceeded the 100 MB limit.');
@@ -231,7 +236,7 @@ export async function downloadAndStitchClips(
   jobId: string,
   clipUrls: string[],
 ): Promise<{ filename: string; byteLength: number }> {
-  await fs.mkdir(STORAGE_DIR, { recursive: true });
+  await ensureVideoStorageDirectory();
   const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, '');
   if (!safeId) {
     throw new Error('Invalid job ID for video stitching.');
