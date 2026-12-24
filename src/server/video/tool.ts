@@ -6,7 +6,12 @@ import { getProviderAdapter } from '../providers/registry.ts';
 import { getVideoAdapter } from './adapters.ts';
 import { enhanceVideoPrompt } from './promptEnhancer.ts';
 import { buildStitchPrompt, encodeStitchEnvelope, parseStitchEnvelope } from './stitcher.ts';
-import { createSignedMediaToken, isSafeRemoteVideoUrl, saveVideoBuffer } from './storage.ts';
+import {
+  createSignedMediaToken,
+  downloadRemoteVideoBuffer,
+  isSafeRemoteVideoUrl,
+  saveVideoBuffer,
+} from './storage.ts';
 
 export type VideoIntentType = 'none' | 'capability_inquiry' | 'generate_video';
 
@@ -357,6 +362,22 @@ export async function runVideoToolFromChat(params: {
               status: 'succeeded',
             });
             if (updated) row = updated;
+          } else if (submitted.status === 'succeeded' && submitted.outputVideoUrl) {
+            try {
+              const downloaded = await downloadRemoteVideoBuffer(submitted.outputVideoUrl);
+              const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+              const updated = await updateVideoJobRow(params.userId, row.id, {
+                localFilename: filename,
+                outputVideoUrl: null,
+                status: 'succeeded',
+              });
+              if (updated) row = updated;
+            } catch (downloadError) {
+              console.warn(
+                'Video tool rendered successfully but could not cache the output locally:',
+                downloadError,
+              );
+            }
           }
         }
 
