@@ -38,7 +38,7 @@ test('only explicitly approved API targets can be selected by automatic routing'
   assert.equal(isAutoRunAllowedApiTarget('together', 'deepseek-ai/DeepSeek-V4.1-Flash-1214'), false);
 });
 
-test('external limited-free and paid providers require a one-turn acknowledgement', () => {
+test('limited-free and paid API models require a one-turn acknowledgement', () => {
   const groq = findModelByApiTarget('groq', 'openai/gpt-oss-120b');
   const openrouter = findModelByApiTarget('openrouter', 'openrouter/free');
   const mistral = findModelByApiTarget('mistral', 'mistral-small-2603');
@@ -47,7 +47,7 @@ test('external limited-free and paid providers require a one-turn acknowledgemen
   assert.equal(requiresProviderUsageConfirmation(groq), true);
   assert.equal(requiresProviderUsageConfirmation(openrouter), true);
   assert.equal(requiresProviderUsageConfirmation(mistral), true);
-  assert.equal(requiresProviderUsageConfirmation(gemini), false);
+  assert.equal(requiresProviderUsageConfirmation(gemini), true);
   assert.equal(requiresProviderUsageConfirmation(undefined), false);
 });
 
