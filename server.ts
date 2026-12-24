@@ -1398,7 +1398,16 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
         // Persist immediate provider outputs locally so CDN URLs do not become
         // the only copy in a user's video history.
         try {
-          const downloaded = await downloadRemoteVideoBuffer(submitted.outputVideoUrl);
+          const outputHosts =
+            spec.providerId === 'replicate'
+              ? ['replicate.delivery']
+              : spec.providerId === 'fal'
+                ? ['fal.media']
+                : [];
+          if (outputHosts.length === 0) {
+            throw new Error('No trusted archival host is configured for this provider.');
+          }
+          const downloaded = await downloadRemoteVideoBuffer(submitted.outputVideoUrl, outputHosts);
           const filename = await saveVideoBuffer(row.id, downloaded.buffer);
           const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
             localFilename: filename,
@@ -1563,7 +1572,16 @@ app.get('/api/video/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
 
         if (polled.status === 'succeeded' && outputUrl && !row.localFilename) {
           try {
-            const downloaded = await downloadRemoteVideoBuffer(outputUrl);
+            const outputHosts =
+              row.providerId === 'replicate'
+                ? ['replicate.delivery']
+                : row.providerId === 'fal'
+                  ? ['fal.media']
+                  : [];
+            if (outputHosts.length === 0) {
+              throw new Error('No trusted archival host is configured for this provider.');
+            }
+            const downloaded = await downloadRemoteVideoBuffer(outputUrl, outputHosts);
             const filename = await saveVideoBuffer(row.id, downloaded.buffer);
             const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
               status: 'succeeded',
