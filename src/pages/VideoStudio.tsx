@@ -700,6 +700,9 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 </span>
                 <span className="text-[11px] font-mono text-[#6D6682] dark:text-[#968EAD] tabular-nums">
                   {selectedModel.maxNativeDurationSec}s native max
+                  {selectedModel.durationsByResolution
+                    ? ` · ${Math.max(...supportedDurations)}s max at ${resolution}`
+                    : ''}
                   {selectedModel.supportsMultiClipStitch
                     ? ` · up to ${Math.max(...selectedModel.durationsSec)}s stitched`
                     : ''}
