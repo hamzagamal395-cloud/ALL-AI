@@ -97,6 +97,9 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
             Accept: 'application/json',
             ...(cfg.extraHeaders ?? {}),
           },
+          // Provider keys are sent in Authorization. Never follow an upstream redirect
+          // that could change the request destination or authentication context.
+          redirect: 'error',
           signal: AbortSignal.timeout(10000),
         });
         if (res.ok) return { valid: true };
@@ -141,6 +144,9 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
           model: input.modelId,
           messages,
         }),
+        // All provider destinations are fixed in this module. Do not forward an
+        // authenticated model request through an unexpected redirect.
+        redirect: 'error',
         signal: AbortSignal.timeout(30000),
       });
 
