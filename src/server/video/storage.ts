@@ -194,7 +194,10 @@ export async function isSafeRemoteVideoUrlResolved(urlStr: string): Promise<bool
   if (!isSafeRemoteVideoUrl(urlStr)) return false;
 
   try {
-    const hostname = new URL(urlStr).hostname.replace(/^\\[/, '').replace(/\\]$/, '');
+    const rawHostname = new URL(urlStr).hostname;
+    const hostname = rawHostname.startsWith('[')
+      ? rawHostname.slice(1, -1)
+      : rawHostname;
     const addresses = await lookup(hostname, { all: true, verbatim: true });
     return addresses.length > 0 && addresses.every((entry) => isPublicIpAddress(entry.address));
   } catch {
