@@ -197,6 +197,99 @@ function isProbablyUtf8Text(buf: Buffer): boolean {
   return true;
 }
 
+const ZIP_EOCD_SIGNATURE = 0x06054b50;
+const ZIP_CENTRAL_SIGNATURE = 0x02014b50;
+const MAX_ZIP_ENTRIES = 2000;
+const MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES = 50 * MB;
+const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 100 * MB;
+const MAX_ZIP_COMPRESSION_RATIO = 1000;
+
+/**
+ * Inspect ZIP metadata before DOCX/XLSX parsers decompress untrusted archives.
+ * ZIP64 and multi-disk archives are deliberately rejected until explicit ZIP64
+ * resource limits are implemented.
+ */
+export function validateZipArchiveBudget(buffer: Buffer): string | null {
+  const minEocdOffset = Math.max(0, buffer.length - 22 - 0xffff);
+  let eocdOffset = -1;
+
+  for (let offset = buffer.length - 22; offset >= minEocdOffset; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === ZIP_EOCD_SIGNATURE) {
+      const commentLength = buffer.readUInt16LE(offset + 20);
+      if (offset + 22 + commentLength === buffer.length) {
+        eocdOffset = offset;
+        break;
+      }
+    }
+  }
+
+  if (eocdOffset < 0) return 'Invalid ZIP archive: end-of-directory record was not found.';
+
+  const diskNumber = buffer.readUInt16LE(eocdOffset + 4);
+  const directoryDisk = buffer.readUInt16LE(eocdOffset + 6);
+  const entriesOnDisk = buffer.readUInt16LE(eocdOffset + 8);
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const directorySize = buffer.readUInt32LE(eocdOffset + 12);
+  const directoryOffset = buffer.readUInt32LE(eocdOffset + 16);
+
+  if (diskNumber !== 0 || directoryDisk !== 0 || entriesOnDisk !== totalEntries) {
+    return 'Multi-disk ZIP archives are not supported.';
+  }
+  if (totalEntries === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
+    return 'ZIP64 archives are not supported for uploaded documents.';
+  }
+  if (totalEntries > MAX_ZIP_ENTRIES) {
+    return `ZIP archive contains too many entries (maximum ${MAX_ZIP_ENTRIES}).`;
+  }
+
+  const directoryEnd = directoryOffset + directorySize;
+  if (directoryEnd > eocdOffset || directoryEnd > buffer.length) {
+    return 'Invalid ZIP archive: central-directory bounds are inconsistent.';
+  }
+
+  let cursor = directoryOffset;
+  let totalUncompressed = 0;
+
+  for (let index = 0; index < totalEntries; index += 1) {
+    if (cursor + 46 > directoryEnd || buffer.readUInt32LE(cursor) !== ZIP_CENTRAL_SIGNATURE) {
+      return 'Invalid ZIP archive: a central-directory entry is malformed.';
+    }
+
+    const flags = buffer.readUInt16LE(cursor + 8);
+    const method = buffer.readUInt16LE(cursor + 10);
+    const compressed = buffer.readUInt32LE(cursor + 20);
+    const uncompressed = buffer.readUInt32LE(cursor + 24);
+    const nameLength = buffer.readUInt16LE(cursor + 28);
+    const extraLength = buffer.readUInt16LE(cursor + 30);
+    const commentLength = buffer.readUInt16LE(cursor + 32);
+    cursor += 46 + nameLength + extraLength + commentLength;
+
+    if (cursor > directoryEnd) return 'Invalid ZIP archive: an entry extends beyond the central directory.';
+    if ((flags & 0x0001) !== 0) return 'Encrypted ZIP entries are not supported.';
+    if (method !== 0 && method !== 8) return 'ZIP archive uses an unsupported compression method.';
+    if (compressed === 0xffffffff || uncompressed === 0xffffffff) {
+      return 'ZIP64 entries are not supported for uploaded documents.';
+    }
+    if (uncompressed > MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES) {
+      return 'A ZIP entry expands beyond the 50 MB per-entry extraction limit.';
+    }
+    if (compressed === 0 && uncompressed > 0) {
+      return 'ZIP archive contains an invalid zero-length compressed entry.';
+    }
+    if (compressed > 0 && uncompressed / compressed > MAX_ZIP_COMPRESSION_RATIO) {
+      return 'ZIP archive contains an entry with an excessive compression ratio.';
+    }
+
+    totalUncompressed += uncompressed;
+    if (totalUncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES) {
+      return 'ZIP archive expands beyond the 100 MB total extraction limit.';
+    }
+  }
+
+  if (cursor !== directoryEnd) return 'Invalid ZIP archive: central-directory size does not match its entries.';
+  return null;
+}
+
 function validateMagicBytes(spec: AllowedFileSpec, buf: Buffer): string | null {
   if (buf.length === 0) return 'File is empty.';
   switch (spec.extension) {
@@ -206,12 +299,18 @@ function validateMagicBytes(spec: AllowedFileSpec, buf: Buffer): string | null {
       }
       return null;
     case 'docx':
-    case 'xlsx':
-      // OOXML ZIP header: PK\x03\x04 or PK\x05\x06
-      if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+    case 'xlsx': {
+      // OOXML ZIP header: PK\\x03\\x04, PK\\x05\\x06, or PK\\x07\\x08.
+      if (
+        buf.length < 4 ||
+        buf[0] !== 0x50 ||
+        buf[1] !== 0x4b ||
+        ![0x03, 0x05, 0x07].includes(buf[2] ?? -1)
+      ) {
         return `Invalid ${spec.extension.toUpperCase()} archive signature.`;
       }
-      return null;
+      return validateZipArchiveBudget(buf);
+    }
     case 'png':
       if (
         buf.length < 8 ||
