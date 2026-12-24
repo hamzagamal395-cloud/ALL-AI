@@ -49,8 +49,8 @@ const PROVIDER_ENDPOINTS: Record<ThirdPartyProviderId, OpenAiCompatConfig> = {
   },
   together: {
     id: 'together',
-    chatUrl: 'https://api.together.xyz/v1/chat/completions',
-    verifyUrl: 'https://api.together.xyz/v1/models',
+    chatUrl: 'https://api.together.ai/v1/chat/completions',
+    verifyUrl: 'https://api.together.ai/v1/models',
     format: 'openai',
   },
   siliconflow: {
