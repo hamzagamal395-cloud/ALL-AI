@@ -12,6 +12,7 @@ import type {
 } from '../types/ecosystem.ts';
 import type {
   VideoAspectRatio,
+  VideoCameraMotion,
   VideoJobRecord,
   VideoMode,
   VideoModelWithStatus,
@@ -317,6 +318,8 @@ export async function submitVideoJobApi(params: {
   resolution: VideoResolution;
   referenceImageDataUrl?: string;
   sourceVideoUrl?: string;
+  cameraMotion?: VideoCameraMotion | null;
+  generateAudio?: boolean;
   /** Per-generation consent for any provider that may consume credits or incur charges. */
   confirmPotentialCharges?: boolean;
 }): Promise<VideoJobRecord> {
