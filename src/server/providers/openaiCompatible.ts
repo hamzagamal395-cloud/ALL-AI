@@ -169,7 +169,16 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
           // ignore parse error
         }
         if (res.status === 429) {
-          throw new Error(`${providerId} free-tier rate limit exceeded: ${detail}`);
+          const retryAfter = res.headers.get('retry-after');
+          const retryHint = retryAfter
+            ? ` Retry after: ${retryAfter}.`
+            : ' Check your provider usage dashboard before retrying.';
+          throw new Error(`${providerId} usage limit reached: ${detail.slice(0, 180)}.${retryHint}`);
+        }
+        if (res.status === 402) {
+          throw new Error(
+            `${providerId} requires available credits or an active billing allowance: ${detail.slice(0, 180)}`,
+          );
         }
         if (res.status === 401 || res.status === 403) {
           throw new Error(`${providerId} rejected your API key. Please update it in User Settings.`);
