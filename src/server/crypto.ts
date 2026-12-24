@@ -43,11 +43,13 @@ export function encryptSecret(plaintext: string): string {
 }
 
 export function decryptSecret(payload: string): string | null {
+  // Resolve configuration before the malformed-payload catch. A missing production
+  // key is an operator configuration error, not an ordinary invalid ciphertext.
+  const key = getEncryptionKey();
   try {
     const parts = payload.split(':');
     if (parts.length !== 3) return null;
     const [ivB64, tagB64, dataB64] = parts;
-    const key = getEncryptionKey();
     const iv = Buffer.from(ivB64, 'base64');
     const authTag = Buffer.from(tagB64, 'base64');
     const encrypted = Buffer.from(dataB64, 'base64');
