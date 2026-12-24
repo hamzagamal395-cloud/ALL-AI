@@ -77,6 +77,12 @@ const PROVIDER_ENDPOINTS: Record<ThirdPartyProviderId, OpenAiCompatConfig> = {
     verifyUrl: 'https://api.sambanova.ai/v1/models',
     format: 'openai',
   },
+  nvidia: {
+    id: 'nvidia',
+    chatUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    verifyUrl: 'https://integrate.api.nvidia.com/v1/models',
+    format: 'openai',
+  },
 };
 
 export function isThirdPartyProvider(id: string): id is ThirdPartyProviderId {
