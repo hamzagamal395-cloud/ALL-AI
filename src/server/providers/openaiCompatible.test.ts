@@ -147,9 +147,42 @@ test('provider 402 errors identify credit or billing requirements', async () => 
   });
 });
 
+test('NVIDIA NIM uses the documented OpenAI-compatible model endpoint for verification and inference', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://integrate.api.nvidia.com/v1/models');
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-nvidia-key');
+    return new Response('{}', { status: 200 });
+  }, async () => {
+    const verified = await createThirdPartyAdapter('nvidia').verifyKey!('test-nvidia-key');
+    assert.deepEqual(verified, { valid: true });
+  });
+
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+    assert.equal(init?.method, 'POST');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-nvidia-key');
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    assert.equal(body.model, 'nvidia/nemotron-3.5-lightning-30b-a3b');
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: 'Nemotron response.' } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await createThirdPartyAdapter('nvidia').generate({
+      modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+      prompt: 'Explain this.',
+      apiKey: 'test-nvidia-key',
+    });
+    assert.equal(result.text, 'Nemotron response.');
+    assert.equal(result.providerId, 'nvidia');
+  });
+});
+
 test('SambaCloud is registered as a first-party supported third-party provider ID', () => {
   assert.equal(isThirdPartyProvider('sambanova'), true);
-  assert.equal(isThirdPartyProvider('unknown-provider'), false);
+  assert.equal(isThirdPartyProvider('unknown-provider'), false);\n  assert.equal(isThirdPartyProvider('nvidia'), true);
 });
 
 test('SambaCloud uses the documented models endpoint for key verification', async () => {
