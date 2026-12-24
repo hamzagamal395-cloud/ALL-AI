@@ -248,6 +248,25 @@ function resolveExecutableTarget(
     };
   }
 
+  // Auto and multi-model modes have no per-model billing confirmation UI.
+  // Never let a planner response or stale saved model selection launch a paid-only API.
+  const catalogEntry = recommendedModelId ? MODEL_MAP[recommendedModelId] : undefined;
+  if (catalogEntry?.pricing === 'paid_only') {
+    if (!geminiReady) {
+      throw new Error(
+        `${catalogEntry.name} is paid-only and automatic orchestration cannot approve charges. Select it manually to confirm paid usage.`,
+      );
+    }
+    return {
+      canRunDirectly: true,
+      providerId: 'gemini',
+      modelId: 'gemini-helium',
+      modelName: 'Gemini Helium (Paid Model Safety Fallback)',
+      substituted: true,
+      substitutionNote: `${catalogEntry.name} is marked paid-only. Automatic orchestration does not incur charges; Gemini Helium handled this task instead.`,
+    };
+  }
+
   if (recommendedProviderId === 'gemini' && geminiReady) {
     const modelId = recommendedModelId || 'gemini-helium';
     return {
