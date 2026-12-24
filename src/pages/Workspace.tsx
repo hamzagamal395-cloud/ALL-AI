@@ -35,6 +35,7 @@ import {
   getAttachmentIcon,
 } from '../components/AttachmentModal.tsx';
 import { ChatMessageItem } from '../components/ChatMessageItem.tsx';
+import { getUploadBatchValidationError } from '../server/attachments/uploadLimits.ts';
 import { AI_MODELS, requiresProviderUsageConfirmation } from '../data/catalog.ts';
 import {
   clearConversationApi,
@@ -336,8 +337,12 @@ export function Workspace({
 
   const handleUploadFiles = async (fileList: File[]) => {
     if (fileList.length === 0) return;
-    if (pendingAttachments.length + fileList.length > 5) {
-      setError('You can attach up to 5 files per message.');
+    const uploadValidationError = getUploadBatchValidationError([
+      ...pendingAttachments.map((attachment) => attachment.sizeBytes),
+      ...fileList.map((file) => file.size),
+    ]);
+    if (uploadValidationError) {
+      setError(uploadValidationError);
       return;
     }
     setError(null);
@@ -1174,7 +1179,7 @@ export function Workspace({
                     <span className="hidden sm:inline">Image</span>
                   </button>
                   <span className="hidden md:inline text-[11px] text-[#8E86A4] pl-1.5">
-                    {activeModeMeta.label} · max 20 MB/file
+                    {activeModeMeta.label} · 5 files max · 20 MB/file · 50 MB total
                   </span>
                 </div>
 
