@@ -182,7 +182,8 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
           const retryHint = quotaHints.length > 0
             ? ` ${quotaHints.join('; ')}.`
             : ' Check your provider usage dashboard before retrying.';
-          throw new Error(`${providerId} usage limit reached: ${detail.slice(0, 180)}.${retryHint}`);
+          const safeDetail = detail.slice(0, 180).replace(/[.?!\\s]+$/, '');
+          throw new Error(`${providerId} usage limit reached: ${safeDetail}.${retryHint}`);
         }
         if (res.status === 402) {
           throw new Error(
