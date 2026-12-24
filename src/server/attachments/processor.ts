@@ -532,6 +532,8 @@ export async function processUploadedFile(
           header: 1,
           defval: '',
           blankrows: false,
+          // Bound materialized cells, not just the Markdown preview produced afterwards.
+          range: { s: { r: 0, c: 0 }, e: { r: 1999, c: 19 } },
         });
         totalRows += Math.max(0, rows.length - 1);
         sections.push(formatSheetAsMarkdown(sName, rows, 80));
