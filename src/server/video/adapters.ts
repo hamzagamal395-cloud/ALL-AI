@@ -1,5 +1,6 @@
 import type { VideoAspectRatio, VideoJobStatus, VideoResolution } from '../../types/video.ts';
 import type { VideoPollOutput, VideoProviderAdapter, VideoSubmitInput, VideoSubmitOutput } from './types.ts';
+import { readResponseBufferLimited } from './storage.ts';
 
 function aspectToSiliconFlowSize(aspect: VideoAspectRatio, resolution: VideoResolution): string {
   if (resolution === '480p') {
@@ -390,13 +391,19 @@ export const huggingFaceVideoAdapter: VideoProviderAdapter = {
   id: 'huggingface',
 
   async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
+    // The Hugging Face Inference Providers route wired here is the documented
+    // text-to-video endpoint. Do not silently pretend to support image/video input.
+    if (input.mode !== 'text_to_video') {
+      throw new Error('Hugging Face Router currently supports text-to-video only in ALL AI. Choose another provider for image-to-video or video editing.');
+    }
+
     const endpoint = `https://router.huggingface.co/hf-inference/models/${input.apiModelId}`;
     assertAllowedHost(endpoint, ['router.huggingface.co']);
 
     const payload: Record<string, unknown> = {
       inputs: input.prompt,
       parameters: {
-        num_frames: alignFrames(input.durationSec, 16, 4, 49, 121),
+        num_frames: alignFrames(input.durationSec, 24, 4, 49, 121),
       },
     };
 
@@ -423,13 +430,20 @@ export const huggingFaceVideoAdapter: VideoProviderAdapter = {
       throw new Error(`Hugging Face video request failed: ${detail.slice(0, 220)}`);
     }
 
-    const contentType = res.headers.get('content-type') || '';
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (contentType.includes('application/json')) {
       const errJson = (await res.json()) as { error?: string };
       throw new Error(errJson.error || 'Hugging Face did not return video bytes.');
     }
+    if (contentType && !contentType.includes('video/') && !contentType.includes('application/octet-stream')) {
+      throw new Error(`Hugging Face returned an unexpected video content type: ${contentType}.`);
+    }
 
-    const buffer = Buffer.from(await res.arrayBuffer());
+    const buffer = await readResponseBufferLimited(
+      res,
+      100 * 1024 * 1024,
+      'Hugging Face generated video',
+    );
     return {
       status: 'succeeded',
       externalJobId: null,
