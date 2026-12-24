@@ -116,6 +116,13 @@ const orchestrateLimiter = createRateLimiter({
   label: 'AI orchestration',
 });
 
+const providerKeyLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxAuthenticated: 10,
+  maxGuest: 0,
+  label: 'provider key verification and storage',
+});
+
 app.use('/api', optionalAuth, apiLimiter);
 
 // ---- Health ----
@@ -176,7 +183,7 @@ const saveKeySchema = z.object({
   verify: z.boolean().optional(),
 });
 
-app.post('/api/providers/keys', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/providers/keys', requireAuth, providerKeyLimiter, async (req: AuthRequest, res) => {
   const parsed = saveKeySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid provider key payload.' });
