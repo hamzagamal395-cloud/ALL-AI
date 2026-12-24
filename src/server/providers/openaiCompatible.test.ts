@@ -166,6 +166,7 @@ test('NVIDIA NIM uses the documented OpenAI-compatible model endpoint for verifi
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-nvidia-key');
     const body = JSON.parse(String(init?.body)) as { model: string };
     assert.equal(body.model, 'nvidia/nemotron-3.5-lightning-30b-a3b');
+    assert.equal((JSON.parse(String(init?.body)) as { stream: boolean }).stream, false);
     return new Response(JSON.stringify({
       choices: [{ message: { content: 'Nemotron response.' } }],
     }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -177,6 +178,54 @@ test('NVIDIA NIM uses the documented OpenAI-compatible model endpoint for verifi
     });
     assert.equal(result.text, 'Nemotron response.');
     assert.equal(result.providerId, 'nvidia');
+  });
+});
+
+test('NVIDIA NIM JSON mode waits for a 202 request using NVCF-REQID', async () => {
+  let pollCount = 0;
+  await withMockFetch(async (url, init) => {
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-nvidia-key');
+
+    if (url === 'https://integrate.api.nvidia.com/v1/chat/completions') {
+      const body = JSON.parse(String(init?.body)) as { stream: boolean };
+      assert.equal(body.stream, false);
+      return new Response('{}', {
+        status: 202,
+        headers: { 'NVCF-REQID': '12345678-1234-4234-8234-123456789abc' },
+      });
+    }
+
+    assert.equal(
+      url,
+      'https://integrate.api.nvidia.com/v1/status/12345678-1234-4234-8234-123456789abc',
+    );
+    assert.equal(init?.method, 'GET');
+    pollCount += 1;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: 'Completed after polling.' } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const result = await createThirdPartyAdapter('nvidia').generate({
+      modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+      prompt: 'Wait for completion.',
+      apiKey: 'test-nvidia-key',
+    });
+    assert.equal(result.text, 'Completed after polling.');
+    assert.equal(pollCount, 1);
+  });
+});
+
+test('NVIDIA NIM rejects asynchronous responses without a valid NVCF request ID', async () => {
+  await withMockFetch(async () => new Response('{}', { status: 202 }), async () => {
+    await assert.rejects(
+      createThirdPartyAdapter('nvidia').generate({
+        modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+        prompt: 'Test request ID validation.',
+        apiKey: 'test-nvidia-key',
+      }),
+      /did not return a valid NVCF-REQID/,
+    );
   });
 });
 
