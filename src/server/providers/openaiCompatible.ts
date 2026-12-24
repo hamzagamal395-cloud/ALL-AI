@@ -170,8 +170,17 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
         }
         if (res.status === 429) {
           const retryAfter = res.headers.get('retry-after');
-          const retryHint = retryAfter
-            ? ` Retry after: ${retryAfter}.`
+          const resetMinute = res.headers.get('x-ratelimit-reset-requests');
+          const remainingDaily = res.headers.get('x-ratelimit-remaining-requests-day');
+          const resetDaily = res.headers.get('x-ratelimit-reset-requests-day');
+          const quotaHints = [
+            retryAfter ? `retry after ${retryAfter}` : null,
+            resetMinute ? `minute quota resets in ${resetMinute}` : null,
+            remainingDaily ? `${remainingDaily} daily requests remaining` : null,
+            resetDaily ? `daily quota resets in ${resetDaily}` : null,
+          ].filter(Boolean);
+          const retryHint = quotaHints.length > 0
+            ? ` ${quotaHints.join('; ')}.`
             : ' Check your provider usage dashboard before retrying.';
           throw new Error(`${providerId} usage limit reached: ${detail.slice(0, 180)}.${retryHint}`);
         }
