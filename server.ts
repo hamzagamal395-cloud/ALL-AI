@@ -1165,6 +1165,13 @@ const videoSubmitLimiter = createRateLimiter({
   label: 'video generation',
 });
 
+const videoPollLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxAuthenticated: 120,
+  maxGuest: 0,
+  label: 'video status polling',
+});
+
 const activeStitchJobs = new Set<string>();
 
 app.get('/api/video/catalog', async (req: AuthRequest, res) => {
@@ -1523,7 +1530,7 @@ app.get('/api/video/jobs', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.get('/api/video/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/video/jobs/:id', requireAuth, videoPollLimiter, async (req: AuthRequest, res) => {
   const idParse = z.string().uuid().safeParse(req.params['id']);
   if (!idParse.success) {
     res.status(400).json({ error: 'Invalid video job ID.' });
