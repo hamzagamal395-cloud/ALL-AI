@@ -96,7 +96,7 @@ test('does not fetch remote video URLs that target loopback or private IPs', asy
 
   try {
     await assert.rejects(
-      downloadRemoteVideoBuffer('https://127.0.0.1/private.mp4'),
+      downloadRemoteVideoBuffer('https://127.0.0.1/private.mp4', ['127.0.0.1']),
       /not a public HTTPS address/,
     );
     assert.equal(fetchCalled, false);
