@@ -130,7 +130,7 @@ test('rejects a central directory that points beyond the end-of-directory record
     compressedBytes: 100,
     uncompressedBytes: 100,
   });
-  archive.writeUInt32LE(0xffffffff, archive.length - 22 + 16);
+  archive.writeUInt32LE(archive.length, archive.length - 22 + 16);
   assert.match(validateZipArchiveBudget(archive) ?? '', /central-directory bounds/);
 });
 
