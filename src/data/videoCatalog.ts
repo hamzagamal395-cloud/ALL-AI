@@ -285,7 +285,7 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
     supportsMultiClipStitch: false,
     durationNote:
       'LTX-2.5 Fast accepts 6–20 seconds in two-second steps. ALL AI requests 25fps; 720p and 1080p support up to 20 seconds.',
-    resolutions: ['720p', '1080p'],
+    resolutions: ['720p', '1080p', '1440p', '2160p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
     supportsAsyncPolling: true,
