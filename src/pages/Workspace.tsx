@@ -151,7 +151,6 @@ export function Workspace({
   const [clearingConfirm, setClearingConfirm] = useState(false);
   const [usageConfirmation, setUsageConfirmation] = useState<{
     providerNames: string[];
-    resolve: (accepted: boolean) => void;
   } | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -162,6 +161,7 @@ export function Workspace({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dragCounterRef = useRef(0);
+  const usageConfirmationResolverRef = useRef<((accepted: boolean) => void) | null>(null);
 
   const textModels = useMemo(() => AI_MODELS.filter((m) => m.supportsTextChat), []);
   const connectedProviderIds = useMemo(
@@ -174,6 +174,11 @@ export function Workspace({
     if (!q) return conversations;
     return conversations.filter((c) => c.title.toLowerCase().includes(q));
   }, [conversations, historySearch]);
+
+  useEffect(() => () => {
+    usageConfirmationResolverRef.current?.(false);
+    usageConfirmationResolverRef.current = null;
+  }, []);
 
   // Auto-resize multiline composer textarea
   useEffect(() => {
@@ -393,13 +398,15 @@ export function Workspace({
 
   const requestProviderUsageConfirmation = (providerNames: string[]) =>
     new Promise<boolean>((resolve) => {
-      setUsageConfirmation({ providerNames, resolve });
+      usageConfirmationResolverRef.current = resolve;
+      setUsageConfirmation({ providerNames });
     });
 
   const finishProviderUsageConfirmation = (accepted: boolean) => {
-    const pending = usageConfirmation;
+    const resolve = usageConfirmationResolverRef.current;
+    usageConfirmationResolverRef.current = null;
     setUsageConfirmation(null);
-    pending?.resolve(accepted);
+    resolve?.(accepted);
   };
 
   const executeStreamTurn = async (params: {
