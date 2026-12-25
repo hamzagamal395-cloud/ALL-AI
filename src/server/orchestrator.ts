@@ -93,7 +93,7 @@ function selectOrchestrationPlannerTarget(
   const candidates = AI_MODELS.filter((model) => {
     if (!model.supportsTextChat || !model.apiProviderId || !model.apiModelId || (model.availability !== 'operational' && !(confirmProviderUsage && model.availability === 'beta'))) return false;
     if (!connectedProviderIds.includes(model.apiProviderId)) return false;
-    return model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier');
+    return model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free' && model.pricing !== 'paid_only');
   }).sort((a, b) => priority(a.apiProviderId!) - priority(b.apiProviderId!));
   for (const model of candidates) {
     const providerId = model.apiProviderId!;
@@ -111,7 +111,7 @@ function buildTextCatalogSummary(connectedProviderIds: string[], confirmProvider
   return AI_MODELS.filter((model) =>
     model.supportsTextChat && model.apiProviderId && model.apiModelId &&
     (model.availability === 'operational' || (confirmProviderUsage && model.availability === 'beta')) && connectedProviderIds.includes(model.apiProviderId) &&
-    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier')) &&
+    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free' && model.pricing !== 'paid_only')) &&
     (model.apiProviderId !== 'gemini' || plannerProviderId === 'gemini'),
   ).map((model) => '- ' + model.id + ': ' + model.name + ' (' + model.vendor + ', category: ' + model.categoryId + ', provider: ' + model.apiProviderId + ')').join('\n');
 }
@@ -294,7 +294,7 @@ function resolveExecutableTarget(
   // explicitly confirms provider usage for this turn. Paid-only models remain blocked.
   const catalogEntry = findModelByApiTarget(recommendedProviderId, recommendedModelId);
   const confirmedLimitedFreeTarget =
-    confirmProviderUsage && catalogEntry?.pricing === 'limited_free_tier';
+    confirmProviderUsage && catalogEntry?.pricing !== 'completely_free' && catalogEntry?.pricing !== 'paid_only';
   if (
     recommendedProviderId &&
     recommendedModelId &&
