@@ -33,6 +33,7 @@ test('only explicitly approved API targets can be selected by automatic routing'
   assert.equal(isAutoRunAllowedApiTarget('gemini', 'gemini-helium'), true);
   assert.equal(isAutoRunAllowedApiTarget('gemini', 'gemini-3.5-flash-lite'), true);
   assert.equal(isAutoRunAllowedApiTarget('openrouter', 'openrouter/free'), true);
+  assert.equal(isAutoRunAllowedApiTarget('cloudflare', '@cf/zai-org/glm-4.7-flash'), false);
   assert.equal(isAutoRunAllowedApiTarget('groq', 'openai/gpt-oss-120b'), false);
   assert.equal(isAutoRunAllowedApiTarget('mistral', 'mistral-small-2603'), false);
   assert.equal(isAutoRunAllowedApiTarget('together', 'deepseek-ai/DeepSeek-V4.1-Flash-1214'), false);
@@ -81,6 +82,13 @@ test('SambaCloud free-tier models are discoverable but require explicit per-turn
   assert.equal(isAutoRunAllowedApiTarget('sambanova', 'gemma-4-31B-it'), false);
 });
 
+test('Cloudflare GLM is available as a manually selected limited-free text model', () => {
+  const model = findModelByApiTarget('cloudflare', '@cf/zai-org/glm-4.7-flash');
+  assert.equal(model?.id, 'cloudflare-glm-4.7-flash');
+  assert.equal(model?.pricing, 'limited_free_tier');
+  assert.equal(model?.supportsTextChat, true);
+  assert.equal(requiresProviderUsageConfirmation(model), true);
+});
 test('legacy website-only catalog entries cannot be identified as runnable API models', () => {
   assert.equal(isPaidOnlyApiTarget('mistral', 'codestral-latest'), false);
   assert.equal(findModelByApiTarget('mistral', 'codestral-latest'), undefined);
