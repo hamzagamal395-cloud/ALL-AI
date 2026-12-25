@@ -23,6 +23,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
       model.activatable &&
       model.supportedModes.includes('text_to_video') &&
       model.supportsMultiClipStitch &&
+      model.supportsAsyncPolling &&
       model.nativeDurationsSec.length > 0
     ),
     [models],
@@ -241,12 +242,12 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
 
           {error && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
           {status && <p role="status" className="text-xs text-violet-700 dark:text-violet-300">{status}</p>}
-          <button type="button" onClick={handleGenerate} disabled={busy || candidates.length === 0 || !plannerModel || (needsConsent && !confirmCharges) || (needsPlannerConsent && !confirmPlannerUsage)}
+          <button type="button" onClick={handleGenerate} disabled={busy || (Boolean(user) && (candidates.length === 0 || !plannerModel || (needsConsent && !confirmCharges) || (needsPlannerConsent && !confirmPlannerUsage)))}
             className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 text-white font-semibold text-sm py-3">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {busy ? 'Creating your complete video…' : 'Create complete long video'}
           </button>
-          {candidates.length === 0 && (
+          {user && (!plannerModel || candidates.length === 0) && (
             <button type="button" onClick={onOpenSettings} className="w-full text-xs text-violet-700 dark:text-violet-300 hover:underline">Connect a video provider in Settings</button>
           )}
           {lastPlan && <p className="text-xs text-emerald-700 dark:text-emerald-300">Director prepared {lastPlan.scenes.length} connected scenes for a {lastPlan.totalDurationSec}s video.</p>}
