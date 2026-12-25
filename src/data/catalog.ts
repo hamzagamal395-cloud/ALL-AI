@@ -134,7 +134,7 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     defaultModels: [
       { id: '@cf/zai-org/glm-4.7-flash', label: 'GLM 4.7 Flash', specialty: 'Fast multilingual reasoning, coding and general chat on Workers Free' },
       { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Gemma 4 26B IT', specialty: 'Multilingual instruction following and long-form writing' },
-      { id: '@cf/nvidia/nemotron-3-120b-a12b', label: 'Nemotron 3 120B A12B', specialty: 'Large open-weight reasoning model; verify current free availability' },
+      { id: '@cf/nvidia/nemotron-3-120b-a12b', label: 'Nemotron 3 120B A12B', specialty: 'Large open-weight reasoning model available on Workers Free; high Neuron consumption' },
     ],
   },
   {
