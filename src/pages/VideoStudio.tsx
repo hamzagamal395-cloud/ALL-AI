@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import type { User } from 'firebase/auth';
+import { LongVideoMaker } from './LongVideoMaker.tsx';
 import {
   PRICING_TIER_LABELS,
   VIDEO_STYLES,
@@ -416,6 +417,17 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
           Manage video provider keys
         </button>
       </div>
+
+      <LongVideoMaker
+        user={user}
+        models={models}
+        onSignIn={onSignIn}
+        onOpenSettings={onOpenSettings}
+        onJobCreated={(job) => {
+          setJobs((prev) => [job, ...prev]);
+          setActiveJobId(job.id);
+        }}
+      />
 
       {/* Mode Selector */}
       <div className="flex items-center gap-1 p-1 rounded-lg bg-[#EAE6F4] dark:bg-[#14111D] w-fit overflow-x-auto max-w-full">
