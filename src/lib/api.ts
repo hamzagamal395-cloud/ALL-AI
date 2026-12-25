@@ -293,6 +293,48 @@ export async function fetchVideoCatalog(): Promise<VideoModelWithStatus[]> {
   return data.models;
 }
 
+export interface LongVideoPlanApiResult {
+  continuityBible: string;
+  sceneDurationSec: number;
+  totalDurationSec: number;
+  scenes: { title: string; prompt: string; transition: string; durationSec: number }[];
+}
+
+export async function planLongVideoApi(params: {
+  prompt: string;
+  sceneCount: number;
+  sceneDurationSec: number;
+  style: string;
+  aspectRatio: VideoAspectRatio;
+}): Promise<LongVideoPlanApiResult> {
+  const headers = await optionalAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/video/long/plan', { method: 'POST', headers, body: JSON.stringify(params) });
+  const data = await parseJson<{ plan: LongVideoPlanApiResult }>(res);
+  return data.plan;
+}
+
+export async function submitLongVideoApi(params: {
+  modelId: string;
+  prompt: string;
+  style: string;
+  aspectRatio: VideoAspectRatio;
+  resolution: VideoResolution;
+  sceneDurationSec: number;
+  continuityBible: string;
+  scenePrompts: string[];
+  confirmPotentialCharges: boolean;
+}): Promise<VideoJobRecord> {
+  const res = await authFetch('/api/video/jobs', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...params,
+      mode: 'text_to_video',
+      durationSec: params.sceneDurationSec * params.scenePrompts.length,
+    }),
+  });
+  const data = await parseJson<{ job: VideoJobRecord }>(res);
+  return data.job;
+}
 export async function enhanceVideoPromptApi(params: {
   prompt: string;
   mode: VideoMode;
