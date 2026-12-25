@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Clapperboard, Loader2, Sparkles } from 'lucide-react';
-import { planLongVideoApi, submitLongVideoApi } from '../lib/api.ts';
+import { fetchProviderStatuses, planLongVideoApi, submitLongVideoApi } from '../lib/api.ts';
+import { AI_MODELS } from '../data/catalog.ts';
+import type { ProviderStatus } from '../types/ecosystem.ts';
 import type { VideoAspectRatio, VideoJobRecord, VideoModelWithStatus, VideoResolution } from '../types/video.ts';
 
 interface LongVideoMakerProps {
@@ -26,6 +28,9 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
     [models],
   );
   const [modelId, setModelId] = useState('');
+  const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
+  const [plannerModelId, setPlannerModelId] = useState('');
+  const [confirmPlannerUsage, setConfirmPlannerUsage] = useState(false);
   const selected = candidates.find((model) => model.id === modelId) ?? candidates[0] ?? null;
   const [prompt, setPrompt] = useState('');
   const [sceneCount, setSceneCount] = useState(6);
@@ -37,6 +42,16 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [lastPlan, setLastPlan] = useState<{ scenes: { title: string; prompt: string }[]; totalDurationSec: number } | null>(null);
+  useEffect(() => {
+    fetchProviderStatuses().then(setProviderStatuses).catch(() => setProviderStatuses([]));
+  }, []);
+
+  const connectedProviderIds = new Set(providerStatuses.filter((provider) => provider.connected).map((provider) => provider.id));
+  const plannerModels = AI_MODELS.filter((model) =>
+    model.supportsTextChat && model.apiProviderId && model.apiModelId && model.pricing !== 'paid_only' && connectedProviderIds.has(model.apiProviderId),
+  );
+  const plannerModel = plannerModels.find((model) => model.id === plannerModelId) ?? plannerModels[0] ?? null;
+  const needsPlannerConsent = Boolean(plannerModel && plannerModel.pricing !== 'completely_free');
 
   const sceneDurationSec = selected?.nativeDurationsSec[0] ?? 5;
   const totalDurationSec = sceneCount * sceneDurationSec;
@@ -61,6 +76,14 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
       setError('Connect a compatible video provider in Settings first.');
       return;
     }
+    if (!plannerModel) {
+      setError('Connect a text AI provider in Settings to direct the scenes.');
+      return;
+    }
+    if (needsPlannerConsent && !confirmPlannerUsage) {
+      setError('Confirm use of the selected AI provider quota for scene planning.');
+      return;
+    }
     if (prompt.trim().length < 10) {
       setError('Describe the video idea in at least 10 characters.');
       return;
@@ -79,6 +102,8 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
         sceneDurationSec,
         style,
         aspectRatio,
+        plannerModelId: plannerModel.id,
+        confirmPlannerUsage,
       });
       setLastPlan(plan);
       setStatus('Submitting all scenes to the video provider…');
@@ -103,6 +128,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
       onJobCreated(job);
       setStatus('All scenes were submitted. ALL AI will track them and automatically stitch the finished clips into one MP4.');
       setConfirmCharges(false);
+      setConfirmPlannerUsage(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Long video generation failed.');
       setStatus('');
@@ -170,6 +196,21 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
 
         <div className="space-y-4">
           <label className="block space-y-1.5">
+            <span className="text-xs font-semibold text-[#4E4762] dark:text-[#C8C1D8]">AI scene director</span>
+            <select value={plannerModel?.id ?? ''} onChange={(event) => setPlannerModelId(event.target.value)} disabled={busy || plannerModels.length === 0}
+              className="w-full rounded-lg bg-[#FAF9FC] dark:bg-[#14111D] border border-[#DBD5E8] dark:border-[#30283F] px-3 py-2.5 text-sm">
+              {plannerModels.length === 0 && <option value="">No connected text AI provider</option>}
+              {plannerModels.map((model) => <option key={model.id} value={model.id}>{model.name} · {model.vendor}</option>)}
+            </select>
+          </label>
+          {needsPlannerConsent && plannerModel && (
+            <label className="flex items-start gap-2.5 text-xs text-[#5D566F] dark:text-[#B7AFCB]">
+              <input type="checkbox" checked={confirmPlannerUsage} onChange={(event) => setConfirmPlannerUsage(event.target.checked)} disabled={busy} className="mt-0.5 accent-violet-600" />
+              <span>Allow {plannerModel.name} to use its free-tier quota or trial credits to write the story. If this provider account has billing enabled, usage beyond its free allowance may be billable.</span>
+            </label>
+          )}
+
+          <label className="block space-y-1.5">
             <span className="text-xs font-semibold text-[#4E4762] dark:text-[#C8C1D8]">Connected video model</span>
             <select value={selected?.id ?? ''} onChange={(event) => setModelId(event.target.value)} disabled={busy || candidates.length === 0}
               className="w-full rounded-lg bg-[#FAF9FC] dark:bg-[#14111D] border border-[#DBD5E8] dark:border-[#30283F] px-3 py-2.5 text-sm">
@@ -195,7 +236,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
 
           {error && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
           {status && <p role="status" className="text-xs text-violet-700 dark:text-violet-300">{status}</p>}
-          <button type="button" onClick={handleGenerate} disabled={busy || candidates.length === 0 || (needsConsent && !confirmCharges)}
+          <button type="button" onClick={handleGenerate} disabled={busy || candidates.length === 0 || !plannerModel || (needsConsent && !confirmCharges) || (needsPlannerConsent && !confirmPlannerUsage)}
             className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 text-white font-semibold text-sm py-3">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {busy ? 'Creating your complete video…' : 'Create complete long video'}
