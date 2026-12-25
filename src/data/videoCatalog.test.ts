@@ -73,3 +73,28 @@ test('long video scene costs multiply provider pricing by the exact number of ge
   assert.equal(cost.usd, 1.74);
   assert.deepEqual(cost.clipDurations, [5, 5, 5, 5, 5, 5]);
 });
+
+test('long video plan requires the exact requested number of complete scenes', () => {
+  const scenes = [
+    { title: 'Opening', prompt: 'A detailed opening shot with a subject walking into a wide cinematic environment.', transition: 'The subject approaches the doorway.' },
+    { title: 'Discovery', prompt: 'The same subject opens the doorway and discovers a glowing object in the room.', transition: 'The glowing light fills the frame.' },
+  ];
+  const plan = normalizeLongVideoPlan({ continuityBible: 'Same explorer, dark blue jacket, same observatory and warm practical lighting.', scenes }, 2, 5);
+  assert.equal(plan.totalDurationSec, 10);
+  assert.equal(plan.scenes.length, 2);
+  assert.equal(plan.scenes[0].durationSec, 5);
+  assert.throws(() => normalizeLongVideoPlan({ continuityBible: 'Same explorer, dark blue jacket, same observatory and warm practical lighting.', scenes: scenes.slice(0, 1) }, 2, 5), /exactly 2 scenes/);
+});
+
+test('long video scene prompts repeat the visual continuity bible and transition', () => {
+  const prompt = buildLongVideoScenePrompt(
+    'Same explorer, blue jacket, observatory, cool moonlight.',
+    { title: 'Discovery', prompt: 'The explorer opens the hatch and finds a glowing object.', transition: 'The glow expands to fill the frame.', durationSec: 5 },
+    1,
+    3,
+  );
+  assert.match(prompt, /GLOBAL VISUAL CONTINUITY/);
+  assert.match(prompt, /SCENE 2 OF 3/);
+  assert.match(prompt, /glow expands/);
+  assert.match(prompt, /preserve the exact same subject identity/);
+});
