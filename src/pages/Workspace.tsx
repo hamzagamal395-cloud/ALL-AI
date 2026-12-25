@@ -435,7 +435,8 @@ export function Workspace({
       ? AI_MODELS.filter((model) =>
           model.supportsTextChat &&
           model.apiProviderId &&
-          model.pricing === 'limited_free_tier' &&
+          model.pricing !== 'completely_free' &&
+          model.pricing !== 'paid_only' &&
           !model.autoRunAllowed &&
           (model.availability === 'operational' || model.availability === 'beta') &&
           providers.some((provider) => provider.id === model.apiProviderId && provider.connected),
