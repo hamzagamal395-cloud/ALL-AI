@@ -1405,7 +1405,16 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
   const estimatedCost = estimateVideoCostForClipDurations(spec, clipPlan.clipDurations, effectiveResolution);
   const requiresSpendConsent = spec.pricingTier !== 'completely_free';
   if (requiresSpendConsent && !data.confirmPotentialCharges) {
-    const estimateText = estimatedCost.usd === null ? estimatedCost.label : '
+    const estimateText = estimatedCost.usd === null ? estimatedCost.label : estimatedCost.usd.toFixed(2) + ' USD';
+    res.status(402).json({
+      error: spec.name + ' requires one-time approval before using provider credits or paid usage. Estimated cost for this generation: ' + estimateText + '. ' + (isLongVideo ? clipPlan.clips + ' separate scene clips will be submitted.' : ''),
+      requiresConfirmation: true,
+      pricingTier: spec.pricingTier,
+      estimatedCostUsd: estimatedCost.usd,
+      clipCount: clipPlan.clips,
+    });
+    return;
+  }
   const started = Date.now();
   try {
     let finalRow;
