@@ -294,7 +294,8 @@ function resolveExecutableTarget(
   // explicitly confirms provider usage for this turn. Paid-only models remain blocked.
   const catalogEntry = findModelByApiTarget(recommendedProviderId, recommendedModelId);
   const confirmedLimitedFreeTarget =
-    confirmProviderUsage && catalogEntry?.pricing !== 'completely_free' && catalogEntry?.pricing !== 'paid_only';
+    confirmProviderUsage && Boolean(catalogEntry) &&
+    catalogEntry!.pricing !== 'completely_free' && catalogEntry!.pricing !== 'paid_only';
   if (
     recommendedProviderId &&
     recommendedModelId &&
