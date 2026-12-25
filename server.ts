@@ -1487,7 +1487,8 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
       };
       await Promise.all(Array.from({ length: Math.min(3, clipPlan.clips) }, () => submitWorker()));
 
-      const hasFailure = submittedClips.some((c) => c.status === 'failed');
+      const hasFailure = submittedClips.some((c) => c.status === 'failed' || c.status === 'canceled');
+      const allSubmissionsTerminal = areAllStitchClipsTerminal(submittedClips);
       finalRow = await createVideoJobRow({
         userId: req.dbUser!.id,
         providerId: spec.providerId,
@@ -1500,7 +1501,7 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
         aspectRatio: effectiveAspect,
         durationSec: data.durationSec,
         resolution: effectiveResolution,
-        status: hasFailure ? 'failed' : 'queued',
+        status: hasFailure && allSubmissionsTerminal ? 'failed' : 'queued',
         externalJobId: encodeStitchEnvelope(submittedClips),
         pollUrl: null,
         outputVideoUrl: null,
@@ -1665,10 +1666,13 @@ app.get('/api/video/jobs/:id', requireAuth, videoPollLimiter, async (req: AuthRe
         const failedClip = updatedClips.find(
           (c) => c.status === 'failed' || c.status === 'canceled',
         );
+        const allTerminal = areAllStitchClipsTerminal(updatedClips);
         const allSucceeded = updatedClips.every((c) => c.status === 'succeeded' && c.outputVideoUrl);
         const encoded = encodeStitchEnvelope(updatedClips);
 
-        if (failedClip) {
+        // A failed scene must not stop polling the other submitted scenes. They may
+        // still be rendering (and may already have consumed provider credits).
+        if (failedClip && allTerminal) {
           const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
             status: 'failed',
             externalJobId: encoded,
@@ -1715,7 +1719,7 @@ app.get('/api/video/jobs/:id', requireAuth, videoPollLimiter, async (req: AuthRe
             (c) => c.status === 'processing' || c.status === 'succeeded',
           );
           const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
-            status: anyProcessing ? 'processing' : 'queued',
+            status: failedClip || anyProcessing ? 'processing' : 'queued',
             externalJobId: encoded,
           });
           if (updated) row = updated;
