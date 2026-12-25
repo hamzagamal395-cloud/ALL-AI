@@ -64,14 +64,27 @@ test('Fal LTX-2.5 Fast estimates the documented price per generated second at al
   assert.ok(costs.every((cost) => !cost.isStitched));
 });
 
-test('long video scene costs multiply provider pricing by the exact number of generated clips', () => {
-  const model = VIDEO_MODEL_MAP['siliconflow-wan-2.2-t2v'];
+test('SiliconFlow MiniMax-H3 exposes the live model and native 5–15 second clip durations', () => {
+  const model = VIDEO_MODEL_MAP['siliconflow-minimax-h3-t2v'];
   assert.ok(model);
-  const cost = estimateVideoCostForClipDurations(model, [5, 5, 5, 5, 5, 5], '720p');
-  assert.equal(cost.clips, 6);
+  assert.equal(model.apiModelId, 'MiniMaxAI/MiniMax-H3');
+  assert.deepEqual(model.supportedModes, ['text_to_video']);
+  assert.deepEqual(model.nativeDurationsSec, [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  assert.deepEqual(model.resolutions, ['480p', '768p']);
+  assert.equal(model.supportsMultiClipStitch, true);
+  const cost = estimateVideoCostForClipDurations(model, [5, 10, 15], '768p');
+  assert.equal(cost.clips, 3);
   assert.equal(cost.isStitched, true);
-  assert.equal(cost.usd, 1.74);
-  assert.deepEqual(cost.clipDurations, [5, 5, 5, 5, 5, 5]);
+  assert.equal(cost.usd, 2.4);
+  assert.deepEqual(cost.clipDurations, [5, 10, 15]);
+});
+
+test('SiliconFlow MiniMax-H3 image conditioning uses a first-frame mode and is not blind-stitched', () => {
+  const model = VIDEO_MODEL_MAP['siliconflow-minimax-h3-i2v'];
+  assert.ok(model);
+  assert.equal(model.apiModelId, 'MiniMaxAI/MiniMax-H3');
+  assert.deepEqual(model.supportedModes, ['image_to_video']);
+  assert.equal(model.supportsMultiClipStitch, false);
 });
 
 test('long video plan requires the exact requested number of complete scenes', () => {
