@@ -420,17 +420,30 @@ export function Workspace({
     const trimmed = promptText.trim();
     if (!trimmed || sending) return;
 
-    // Auto and multi modes execute only catalog entries explicitly approved for
-    // automatic routing. Manual and Compare require one-turn consent for API models that are not classified as completely free.
+    // Auto/Multi may use connected limited-free providers only after this turn's
+    // explicit approval. Manual and Compare ask for the exact selected models.
     const explicitModelIds =
       mode === 'manual'
         ? [selectedModels[0] || 'gemini-helium']
         : mode === 'compare'
           ? selectedModels.slice(0, 3)
           : [];
-    const providerUsageModels = explicitModelIds
+    const explicitlySelectedUsageModels = explicitModelIds
       .map((id) => AI_MODELS.find((model) => model.id === id))
       .filter((model): model is AiModelEntry => requiresProviderUsageConfirmation(model));
+    const connectedQuotaModels = mode === 'auto' || mode === 'multi'
+      ? AI_MODELS.filter((model) =>
+          model.supportsTextChat &&
+          model.apiProviderId &&
+          model.pricing === 'limited_free_tier' &&
+          !model.autoRunAllowed &&
+          (model.availability === 'operational' || model.availability === 'beta') &&
+          providers.some((provider) => provider.id === model.apiProviderId && provider.connected),
+        )
+      : [];
+    const providerUsageModels = explicitlySelectedUsageModels.length > 0
+      ? explicitlySelectedUsageModels
+      : connectedQuotaModels;
     let confirmProviderUsage = false;
     if (providerUsageModels.length > 0) {
       const accepted = await requestProviderUsageConfirmation(providerUsageModels);
