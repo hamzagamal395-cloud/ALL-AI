@@ -13,6 +13,7 @@ import {
   PRICING_TIER_LABELS,
   VIDEO_MODEL_MAP,
   VIDEO_MODELS,
+  estimateVideoCostForClipDurations,
   getClipPlan,
   getSupportedVideoDurations,
 } from './src/data/videoCatalog.ts';
