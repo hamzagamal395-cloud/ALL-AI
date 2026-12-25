@@ -75,11 +75,45 @@ const PLANNER_SCHEMA = {
   required: ['intent', 'complexity', 'summary', 'subtasks'],
 };
 
-const TEXT_CATALOG_SUMMARY = AI_MODELS.filter(
-  (m) => m.supportsTextChat && m.autoRunAllowed === true && m.availability === 'operational',
-)
-  .map((m) => `- ${m.id}: ${m.name} (${m.vendor}, category: ${m.categoryId}, provider: ${m.apiProviderId ?? 'web_only'})`)
-  .join('\n');
+interface OrchestrationPlannerTarget {
+  providerId: ProviderId;
+  modelId: string;
+  modelName: string;
+  apiKey?: string;
+}
+
+function selectOrchestrationPlannerTarget(
+  connectedProviderIds: string[],
+  decryptedKeys: Map<ThirdPartyProviderId, string>,
+  geminiReady: boolean,
+  confirmProviderUsage: boolean,
+): OrchestrationPlannerTarget | null {
+  const priority = (providerId: ProviderId) =>
+    providerId === 'openrouter' ? 0 : providerId === 'cloudflare' ? 1 : providerId === 'groq' ? 2 : providerId === 'sambanova' ? 3 : providerId === 'gemini' ? 4 : 5;
+  const candidates = AI_MODELS.filter((model) => {
+    if (!model.supportsTextChat || !model.apiProviderId || !model.apiModelId || model.availability !== 'operational') return false;
+    if (!connectedProviderIds.includes(model.apiProviderId)) return false;
+    return model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier');
+  }).sort((a, b) => priority(a.apiProviderId!) - priority(b.apiProviderId!));
+  for (const model of candidates) {
+    const providerId = model.apiProviderId!;
+    if (providerId === 'gemini' && geminiReady) {
+      return { providerId, modelId: model.apiModelId!, modelName: model.name };
+    }
+    if (providerId !== 'gemini' && decryptedKeys.has(providerId)) {
+      return { providerId, modelId: model.apiModelId!, modelName: model.name, apiKey: decryptedKeys.get(providerId) };
+    }
+  }
+  return null;
+}
+
+function buildTextCatalogSummary(connectedProviderIds: string[], confirmProviderUsage: boolean): string {
+  return AI_MODELS.filter((model) =>
+    model.supportsTextChat && model.apiProviderId && model.apiModelId &&
+    model.availability === 'operational' && connectedProviderIds.includes(model.apiProviderId) &&
+    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier')),
+  ).map((model) => '- ' + model.id + ': ' + model.name + ' (' + model.vendor + ', category: ' + model.categoryId + ', provider: ' + model.apiProviderId + ')').join('\n');
+}
 
 export interface ResolvedAttachmentInput {
   id: string;
@@ -326,8 +360,10 @@ async function createOrchestrationPlan(
   mode: OrchestrationMode,
   connectedProviderIds: string[],
   attachments: ResolvedAttachmentInput[],
+  plannerTarget: OrchestrationPlannerTarget,
+  confirmProviderUsage: boolean,
 ): Promise<PlannerRawPlan> {
-  const gemini = getProviderAdapter('gemini');
+  const planner = getProviderAdapter(plannerTarget.providerId);
   const attachmentSummary =
     attachments.length > 0
       ? `\nAttached files (${attachments.length}):\n${attachments
@@ -341,7 +377,7 @@ Analyze the user's request and decompose it into the optimal set of specialist s
 Mode: ${mode}
 Currently connected live API providers: ${connectedProviderIds.join(', ') || 'none'}
 Available text-capable catalog models:
-${TEXT_CATALOG_SUMMARY}
+${buildTextCatalogSummary(connectedProviderIds, confirmProviderUsage)}
 ${attachmentSummary}
 
 Rules:
@@ -351,18 +387,23 @@ Rules:
 - If the user attached images, PDFs, or videos, prefer "gemini-helium" because it natively supports multimodal input.
 - If the user asks about generating/editing videos or wants a video created, route to categoryId "video" and never claim ALL AI can only write scripts or storyboards.
 - Keep rationale brief, clear, and honest.
+- Return ONLY valid JSON matching this shape: {"intent":"...","complexity":"direct","summary":"...","subtasks":[{"role":"...","categoryId":"general","recommendedCatalogId":"...","task":"...","rationale":"..."}]}. Do not use Markdown fences or add commentary.
 
 User request:
 ${prompt}`;
 
-  const result = await gemini.generate({
-    modelId: 'gemini-3.5-flash-lite',
+  const result = await planner.generate({
+    modelId: plannerTarget.modelId,
+    apiKey: plannerTarget.apiKey,
     prompt: plannerPrompt,
     jsonSchema: PLANNER_SCHEMA,
   });
 
   try {
-    const parsed = JSON.parse(result.text.trim()) as PlannerRawPlan;
+    const cleaned = result.text.trim().replace(/^`{3}(?:json)?\s*/i, '').replace(/\s*`{3}$/i, '');
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as PlannerRawPlan;
     if (!Array.isArray(parsed.subtasks) || parsed.subtasks.length === 0) {
       throw new Error('Empty subtasks');
     }
@@ -376,7 +417,7 @@ ${prompt}`;
     return {
       intent: attachments.length > 0 ? 'File Analysis' : 'Direct Assistance',
       complexity: 'direct',
-      summary: 'Handled directly by Gemini Helium for low-latency synthesis.',
+      summary: 'Handled directly by ' + plannerTarget.modelName + ' after structured planning output was unavailable.',
       subtasks: [
         {
           role: attachments.length > 0 ? 'Multimodal File Analyst' : 'General Specialist',
@@ -384,18 +425,15 @@ ${prompt}`;
             ? 'coding'
             : attachments.some((a) => a.fileKind === 'spreadsheet')
               ? 'data'
-              : attachments.some((a) => a.fileKind === 'document')
-                ? 'documents'
-                : 'general',
-          recommendedCatalogId: 'gemini-helium',
+              : 'general',
+          recommendedCatalogId: AI_MODELS.find((model) => model.apiProviderId === plannerTarget.providerId && model.apiModelId === plannerTarget.modelId)?.id ?? 'chatgpt-free',
           task: prompt,
-          rationale: 'Active primary multimodal model ready for immediate analysis.',
+          rationale: 'Used the connected free-tier planner because a structured specialist plan was unavailable.',
         },
       ],
     };
   }
 }
-
 export async function runOrchestration(req: OrchestrateRequest): Promise<OrchestrateResult> {
   const { statuses, decryptedKeys } = await resolveProvidersForUser(req.userId);
   const geminiReady = isGeminiConfigured();
