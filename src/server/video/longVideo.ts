@@ -1,4 +1,5 @@
 import { getProviderAdapter } from '../providers/registry.ts';
+import type { ProviderId } from '../../types/ecosystem.ts';
 
 export interface LongVideoScene {
   title: string;
@@ -108,6 +109,9 @@ export async function planLongVideoScenes(params: {
   sceneDurationSec: number;
   style: string;
   aspectRatio: string;
+  plannerProviderId: ProviderId;
+  plannerModelId: string;
+  apiKey?: string;
 }): Promise<LongVideoPlan> {
   if (!Number.isInteger(params.sceneCount) || params.sceneCount < 2 || params.sceneCount > 40) {
     throw new Error('Choose between 2 and 40 scenes for one long video.');
@@ -116,9 +120,10 @@ export async function planLongVideoScenes(params: {
     throw new Error('The selected model has an unsupported scene duration.');
   }
 
-  const gemini = getProviderAdapter('gemini');
-  const result = await gemini.generate({
-    modelId: 'gemini-3.5-flash-lite',
+  const planner = getProviderAdapter(params.plannerProviderId);
+  const result = await planner.generate({
+    modelId: params.plannerModelId,
+    apiKey: params.apiKey,
     prompt: `You are a professional film director and continuity supervisor inside ALL AI.
 Create a complete, coherent long-form video as exactly ${params.sceneCount} consecutive scenes.
 Every scene will be rendered as a separate ${params.sceneDurationSec}-second AI video clip and then concatenated in order. The clips must feel like one continuous film, not unrelated shots.
