@@ -76,6 +76,7 @@ import {
 import { resolveProvidersForUser } from './src/server/providers/registry.ts';
 import { getVideoAdapter } from './src/server/video/adapters.ts';
 import { enhanceVideoPrompt } from './src/server/video/promptEnhancer.ts';
+import { planLongVideoScenes } from './src/server/video/longVideo.ts';
 import {
   buildStitchPrompt,
   downloadAndStitchClips,
@@ -1227,6 +1228,24 @@ const videoEnhanceSchema = z.object({
   style: z.string().max(80).optional(),
 });
 
+const longVideoPlanSchema = z.object({
+  prompt: z.string().trim().min(3).max(3000),
+  sceneCount: z.number().int().min(2).max(20),
+  sceneDurationSec: z.number().int().min(3).max(20),
+  style: z.string().max(80).default('Cinematic'),
+  aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
+});
+
+app.post('/api/video/long/plan', videoEnhanceLimiter, async (req: AuthRequest, res) => {
+  const parsed = longVideoPlanSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid long-video plan.' }); return; }
+  try {
+    const plan = await planLongVideoScenes(parsed.data);
+    res.json({ plan });
+  } catch (error) {
+    res.status(502).json({ error: error instanceof Error ? error.message : 'Could not plan the long video.' });
+  }
+});
 app.post('/api/video/enhance', videoEnhanceLimiter, async (req: AuthRequest, res) => {
   const parsed = videoEnhanceSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1259,7 +1278,7 @@ const submitVideoSchema = z.object({
   enhancedPrompt: z.string().max(4000).nullable().optional(),
   style: z.string().max(80).optional(),
   aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
-  durationSec: z.number().int().min(3).max(60).default(5),
+  durationSec: z.number().int().min(3).max(120).default(5),
   resolution: z.enum(['480p', '540p', '720p', '1080p', '1440p', '2160p']).default('720p'),
   referenceImageDataUrl: z.string().max(7_000_000).optional(),
   sourceVideoUrl: z.string().url().max(1000).optional(),
@@ -1276,6 +1295,9 @@ const submitVideoSchema = z.object({
   generateAudio: z.boolean().optional(),
   // Explicit, one-request consent. Never persist this as a blanket billing authorization.
   confirmPotentialCharges: z.boolean().default(false),
+  scenePrompts: z.array(z.string().trim().min(30).max(3500)).min(2).max(20).optional(),
+  continuityBible: z.string().trim().min(20).max(2400).optional(),
+  sceneDurationSec: z.number().int().min(3).max(20).optional(),
 });
 
 app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthRequest, res) => {
@@ -1365,9 +1387,18 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
   const effectiveResolution = spec.resolutions.includes(data.resolution)
     ? data.resolution
     : spec.resolutions[0];
+  const isLongVideo = Boolean(data.scenePrompts?.length);
+  if (isLongVideo && (data.mode !== 'text_to_video' || !data.continuityBible || !data.sceneDurationSec || !spec.supportsMultiClipStitch || !adapter.poll)) {
+    res.status(400).json({ error: 'Long Video Maker currently requires a text-to-video model with asynchronous multi-clip stitching.' });
+    return;
+  }
+  if (isLongVideo && (data.scenePrompts!.length < 2 || data.durationSec !== data.scenePrompts!.length * data.sceneDurationSec! || !spec.nativeDurationsSec.includes(data.sceneDurationSec!))) {
+    res.status(400).json({ error: 'Long-video scene count, total duration, or native scene duration does not match the selected model.' });
+    return;
+  }
   const supportedDurations = getSupportedVideoDurations(spec, effectiveResolution);
 
-  if (!supportedDurations.includes(data.durationSec)) {
+  if (!isLongVideo && !supportedDurations.includes(data.durationSec)) {
     res.status(400).json({
       error: `${spec.name} does not support ${data.durationSec}s at ${effectiveResolution}. Supported durations: ${supportedDurations.map((d) => `${d}s`).join(', ')}.`,
     });
@@ -1377,7 +1408,10 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     data.style && !data.prompt.toLowerCase().includes(data.style.toLowerCase())
       ? `${data.prompt} (Style: ${data.style})`
       : data.prompt;
-  const clipPlan = getClipPlan(spec, data.durationSec);
+  const clipPlan = isLongVideo
+    ? { clips: data.scenePrompts!.length, clipDurations: data.scenePrompts!.map(() => data.sceneDurationSec!), isStitched: true }
+    : getClipPlan(spec, data.durationSec);
+  const estimatedCost = estimateVideoCostForClipDurations(spec, clipPlan.clipDurations, effectiveResolution);
 
   const started = Date.now();
   try {
@@ -1390,7 +1424,7 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
             apiKey,
             apiModelId: spec.apiModelId!,
             mode: data.mode,
-            prompt: buildStitchPrompt(effectivePrompt, idx, clipPlan.clips),
+            prompt: data.scenePrompts?.[idx] ?? buildStitchPrompt(effectivePrompt, idx, clipPlan.clips),
             aspectRatio: effectiveAspect,
             durationSec: clipDur,
             resolution: effectiveResolution,
