@@ -81,7 +81,7 @@ async function readErrorBody(res: Response): Promise<string> {
   }
 }
 
-// 1. SiliconFlow Adapter (async submit + poll for Wan 2.2 T2V / I2V)
+// 1. SiliconFlow Adapter (async submit + poll for MiniMax-H3)
 export const siliconFlowVideoAdapter: VideoProviderAdapter = {
   id: 'siliconflow',
 
@@ -89,10 +89,12 @@ export const siliconFlowVideoAdapter: VideoProviderAdapter = {
     const body: Record<string, unknown> = {
       model: input.apiModelId,
       prompt: input.prompt,
-      image_size: aspectToSiliconFlowSize(input.aspectRatio, input.resolution),
+      duration: input.durationSec,
+      resolution: input.resolution,
+      ratio: input.aspectRatio,
     };
     if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
-      body['image'] = input.referenceImageDataUrl;
+      body['images'] = [{ url: input.referenceImageDataUrl, role: 'first_frame' }];
     }
 
     const res = await fetch('https://api.siliconflow.com/v1/video/submit', {
