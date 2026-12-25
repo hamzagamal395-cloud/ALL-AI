@@ -91,7 +91,7 @@ function selectOrchestrationPlannerTarget(
   const priority = (providerId: ProviderId) =>
     providerId === 'openrouter' ? 0 : providerId === 'cloudflare' ? 1 : providerId === 'groq' ? 2 : providerId === 'sambanova' ? 3 : providerId === 'gemini' ? 4 : 5;
   const candidates = AI_MODELS.filter((model) => {
-    if (!model.supportsTextChat || !model.apiProviderId || !model.apiModelId || model.availability !== 'operational') return false;
+    if (!model.supportsTextChat || !model.apiProviderId || !model.apiModelId || (model.availability !== 'operational' && !(confirmProviderUsage && model.availability === 'beta'))) return false;
     if (!connectedProviderIds.includes(model.apiProviderId)) return false;
     return model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier');
   }).sort((a, b) => priority(a.apiProviderId!) - priority(b.apiProviderId!));
@@ -110,7 +110,7 @@ function selectOrchestrationPlannerTarget(
 function buildTextCatalogSummary(connectedProviderIds: string[], confirmProviderUsage: boolean, plannerProviderId: ProviderId): string {
   return AI_MODELS.filter((model) =>
     model.supportsTextChat && model.apiProviderId && model.apiModelId &&
-    model.availability === 'operational' && connectedProviderIds.includes(model.apiProviderId) &&
+    (model.availability === 'operational' || (confirmProviderUsage && model.availability === 'beta')) && connectedProviderIds.includes(model.apiProviderId) &&
     (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier')) &&
     (model.apiProviderId !== 'gemini' || plannerProviderId === 'gemini'),
   ).map((model) => '- ' + model.id + ': ' + model.name + ' (' + model.vendor + ', category: ' + model.categoryId + ', provider: ' + model.apiProviderId + ')').join('\n');
