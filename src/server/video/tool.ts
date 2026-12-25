@@ -1,6 +1,6 @@
 import { VIDEO_MODELS, VIDEO_MODEL_MAP, estimateVideoCost, estimateVideoCostForClipDurations, getClipPlan } from '../../data/videoCatalog.ts';
 import { createVideoJobRow, updateVideoJobRow } from '../../db/videoJobs.ts';
-import type { ThirdPartyProviderId } from '../../types/ecosystem.ts';
+import type { ProviderId, ThirdPartyProviderId } from '../../types/ecosystem.ts';
 import type { VideoAspectRatio, VideoJobRecord, VideoMode, VideoResolution } from '../../types/video.ts';
 import { getProviderAdapter } from '../providers/registry.ts';
 import { getVideoAdapter } from './adapters.ts';
@@ -73,7 +73,10 @@ const VIDEO_INTENT_SCHEMA = {
 const VIDEO_KEYWORD_RE =
   /video|clip|footage|animation|animate|reel|tiktok|movie|mp4|t2v|i2v|text-to-video|image-to-video|فيديو|فيديوهات|فديو|مقطع|كليب|تحريك|انيميشن|vidéo|vídeo/i;
 
-export async function detectVideoIntent(prompt: string): Promise<VideoIntentAnalysis> {
+export async function detectVideoIntent(
+  prompt: string,
+  plannerTarget?: { providerId: ProviderId; modelId: string; apiKey?: string },
+): Promise<VideoIntentAnalysis> {
   if (!VIDEO_KEYWORD_RE.test(prompt)) {
     return {
       intent: 'none',
@@ -87,9 +90,10 @@ export async function detectVideoIntent(prompt: string): Promise<VideoIntentAnal
   }
 
   try {
-    const gemini = getProviderAdapter('gemini');
-    const res = await gemini.generate({
-      modelId: 'gemini-3.5-flash-lite',
+    const planner = getProviderAdapter(plannerTarget?.providerId ?? 'gemini');
+    const res = await planner.generate({
+      modelId: plannerTarget?.modelId ?? 'gemini-3.5-flash-lite',
+      apiKey: plannerTarget?.apiKey,
       prompt: `Classify whether this user message asks about AI video generation capabilities or requests generating an actual video clip right now. Works in ANY language (Arabic, English, etc.).
 
 Examples:
