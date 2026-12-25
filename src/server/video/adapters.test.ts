@@ -5,6 +5,7 @@ import {
   falVideoAdapter,
   huggingFaceVideoAdapter,
   replicateVideoAdapter,
+  siliconFlowVideoAdapter,
 } from './adapters.ts';
 import type { VideoSubmitInput } from './types.ts';
 
@@ -43,6 +44,57 @@ function parseBody(init?: RequestInit): Record<string, unknown> {
   assert.equal(typeof init?.body, 'string');
   return JSON.parse(String(init?.body)) as Record<string, unknown>;
 }
+
+test('SiliconFlow MiniMax-H3 T2V uses the current duration, resolution and ratio schema', async () => {
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.siliconflow.com/v1/video/submit');
+    assert.equal(init?.redirect, 'error');
+    const body = parseBody(init);
+    assert.equal(body.model, 'MiniMaxAI/MiniMax-H3');
+    assert.equal(body.prompt, baseInput.prompt);
+    assert.equal(body.duration, 12);
+    assert.equal(body.resolution, '768p');
+    assert.equal(body.ratio, '16:9');
+    assert.equal('image_size' in body, false);
+    assert.equal('negative_prompt' in body, false);
+    return new Response(JSON.stringify({ requestId: 'siliconflow-h3-t2v' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }, async () => {
+    const result = await siliconFlowVideoAdapter.submit({
+      ...baseInput,
+      apiModelId: 'MiniMaxAI/MiniMax-H3',
+      durationSec: 12,
+      resolution: '768p',
+    });
+    assert.equal(result.externalJobId, 'siliconflow-h3-t2v');
+    assert.equal(result.status, 'queued');
+  });
+});
+
+test('SiliconFlow MiniMax-H3 image-to-video sends the first-frame image role', async () => {
+  const image = 'data:image/png;base64,iVBORw0KGgo=';
+  await withMockFetch(async (_url, init) => {
+    const body = parseBody(init);
+    assert.deepEqual(body.images, [{ url: image, role: 'first_frame' }]);
+    assert.equal(body.duration, 5);
+    assert.equal(body.resolution, '480p');
+    return new Response(JSON.stringify({ requestId: 'siliconflow-h3-i2v' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }, async () => {
+    const result = await siliconFlowVideoAdapter.submit({
+      ...baseInput,
+      apiModelId: 'MiniMaxAI/MiniMax-H3',
+      mode: 'image_to_video',
+      referenceImageDataUrl: image,
+      resolution: '480p',
+    });
+    assert.equal(result.externalJobId, 'siliconflow-h3-i2v');
+  });
+});
 
 test('Replicate Wan 2.2 T2V submits frames within the current provider schema', async () => {
   await withMockFetch(async (url, init) => {
