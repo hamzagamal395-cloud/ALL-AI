@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test src/data/catalog.test.ts src/data/videoCatalog.test.ts src/server/video/storage.test.ts src/server/video/adapters.test.ts src/server/providers/openaiCompatible.test.ts src/server/crypto.test.ts src/server/middleware/auth.test.ts src/server/middleware/rateLimit.test.ts src/server/attachments/uploadLimits.test.ts src/server/attachments/processor.test.ts"
+    "test": "node --import tsx --test src/data/catalog.test.ts src/data/videoCatalog.test.ts src/server/video/storage.test.ts src/server/video/stitcher.test.ts src/server/video/adapters.test.ts src/server/providers/openaiCompatible.test.ts src/server/crypto.test.ts src/server/middleware/auth.test.ts src/server/middleware/rateLimit.test.ts src/server/attachments/uploadLimits.test.ts src/server/attachments/processor.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
