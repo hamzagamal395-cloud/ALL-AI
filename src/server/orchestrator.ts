@@ -265,6 +265,7 @@ function resolveExecutableTarget(
   decryptedKeys: Map<ThirdPartyProviderId, string>,
   geminiReady: boolean,
   forceMultimodal: boolean,
+  confirmProviderUsage: boolean,
 ): {
   canRunDirectly: boolean;
   providerId: ProviderId;
@@ -288,14 +289,17 @@ function resolveExecutableTarget(
     };
   }
 
-  // Auto and multi-model modes have no per-model billing confirmation UI.
-  // Only explicitly allowlisted API targets may execute without a per-turn consent prompt.
+  // Quota-limited providers can be used in Auto/Multi only after the user
+  // explicitly confirms provider usage for this turn. Paid-only models remain blocked.
+  const catalogEntry = findModelByApiTarget(recommendedProviderId, recommendedModelId);
+  const confirmedLimitedFreeTarget =
+    confirmProviderUsage && catalogEntry?.pricing === 'limited_free_tier';
   if (
     recommendedProviderId &&
     recommendedModelId &&
-    !isAutoRunAllowedApiTarget(recommendedProviderId, recommendedModelId)
+    !isAutoRunAllowedApiTarget(recommendedProviderId, recommendedModelId) &&
+    !confirmedLimitedFreeTarget
   ) {
-    const catalogEntry = findModelByApiTarget(recommendedProviderId, recommendedModelId);
     if (!geminiReady) {
       throw new Error(
         `${catalogEntry?.name ?? recommendedName} is not approved for automatic execution. Select it manually to review the provider's free-tier limits and approve potential charges.`,
@@ -897,61 +901,34 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   );
 
   // Fast path: Auto mode with attachments goes directly to Gemini Helium for minimal latency & native multimodal understanding
+  const plannerTarget = selectOrchestrationPlannerTarget(
+    connectedIds,
+    decryptedKeys,
+    geminiReady,
+    req.confirmProviderUsage === true,
+  );
+
+  // Use Gemini directly only for native binary multimodal analysis. Text planning
+  // otherwise prefers a connected zero-cost router, then other explicitly approved providers.
   const rawPlan =
-    geminiReady && req.mode === 'auto' && attachments.length > 0
+    geminiReady && req.mode === 'auto' && attachments.length > 0 && hasNativeBinaryMedia
       ? {
           intent: 'Multimodal File Analysis',
           complexity: 'direct' as const,
-          summary: `Routed directly to Gemini Helium to analyze ${attachments.length} attached file${attachments.length === 1 ? '' : 's'}.`,
+          summary: `Routed to Gemini Helium for native multimodal analysis of ${attachments.length} attached file${attachments.length === 1 ? '' : 's'}.`,
           subtasks: [
             {
-              role: attachments.some((a) => a.fileKind === 'code')
-                ? 'Code & Technical Analyst'
-                : attachments.some((a) => a.fileKind === 'spreadsheet')
-                  ? 'Spreadsheet Data Analyst'
-                  : attachments.some((a) => a.fileKind === 'audio')
-                    ? 'Audio Transcript Analyst'
-                    : attachments.some((a) => a.fileKind === 'image')
-                      ? 'Vision Analyst'
-                      : 'Document Analyst',
-              categoryId: (attachments.some((a) => a.fileKind === 'code')
-                ? 'coding'
-                : attachments.some((a) => a.fileKind === 'spreadsheet')
-                  ? 'data'
-                  : attachments.some((a) => a.fileKind === 'audio')
-                    ? 'audio'
-                    : attachments.some((a) => a.fileKind === 'image')
-                      ? 'image'
-                      : attachments.some((a) => a.fileKind === 'video')
-                        ? 'video'
-                        : 'documents') as CategoryId,
+              role: attachments.some((a) => a.fileKind === 'code') ? 'Code & Technical Analyst' : attachments.some((a) => a.fileKind === 'spreadsheet') ? 'Spreadsheet Data Analyst' : attachments.some((a) => a.fileKind === 'image') ? 'Vision Analyst' : 'Document Analyst',
+              categoryId: (attachments.some((a) => a.fileKind === 'code') ? 'coding' : attachments.some((a) => a.fileKind === 'spreadsheet') ? 'data' : attachments.some((a) => a.fileKind === 'image') ? 'image' : attachments.some((a) => a.fileKind === 'video') ? 'video' : 'documents') as CategoryId,
               recommendedCatalogId: 'gemini-helium',
               task: req.prompt,
-              rationale: hasNativeBinaryMedia
-                ? 'Selected Gemini Helium for native multimodal image/PDF/video understanding.'
-                : 'Selected Gemini Helium for accurate synthesis over extracted file contents.',
+              rationale: 'Selected Gemini for native image, PDF, or video understanding.',
             },
           ],
         }
-      : geminiReady
-        ? await createOrchestrationPlan(req.prompt, req.mode, connectedIds, attachments)
-        : {
-            intent: 'Direct Request',
-            complexity: 'direct' as const,
-            summary: 'Routed to your connected third-party provider.',
-            subtasks: [
-              {
-                role: 'Primary Assistant',
-                categoryId: 'general' as CategoryId,
-                recommendedCatalogId:
-                  AI_MODELS.find((m) => m.apiProviderId && connectedIds.includes(m.apiProviderId))?.id ||
-                  'gemini-helium',
-                task: req.prompt,
-                rationale: 'Routed to an active connected provider.',
-              },
-            ],
-          };
-
+      : plannerTarget
+        ? await createOrchestrationPlan(req.prompt, req.mode, connectedIds, attachments, plannerTarget, req.confirmProviderUsage === true)
+        : (() => { throw new Error('No approved automatic text model is available. Connect OpenRouter Free, or confirm a limited-free provider in this turn. You can also choose a connected model in Manual mode.'); })();
   const singleStepStream = rawPlan.subtasks.length === 1;
 
   // Prepare attachment payload once
@@ -987,6 +964,7 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
           decryptedKeys,
           geminiReady,
           hasNativeBinaryMedia && singleStepStream,
+          req.confirmProviderUsage === true,
         );
 
         const prep = target.providerId === 'gemini' ? prepGemini : prepText;
@@ -1105,15 +1083,16 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   let finalContent = completedOutputs[0].content;
 
   // Synthesize when 2+ specialist subtasks ran and Gemini is available
-  if (completedOutputs.length > 1 && geminiReady && !req.signal?.aborted) {
+  if (completedOutputs.length > 1 && plannerTarget && !req.signal?.aborted) {
     req.onStatus?.('Synthesizing specialist outputs…');
-    const synthesisAdapter = getProviderAdapter('gemini');
+    const synthesisAdapter = getProviderAdapter(plannerTarget.providerId);
     const specialistBundle = completedOutputs
       .map((o) => `### Specialist: ${o.role} (Executed by: ${o.modelName})\n${o.content}`)
       .join('\n\n---\n\n');
 
     const synthesis = await synthesisAdapter.generate({
-      modelId: 'gemini-helium',
+      modelId: plannerTarget.modelId,
+      apiKey: plannerTarget.apiKey,
       systemInstruction:
         'You are the Central AI Brain of ALL AI. Combine the specialist contributions into one cohesive, executive-quality Markdown response. Eliminate repetition, resolve conflicts clearly, and organize the deliverable logically. Do not invent fake metrics or claim unconfigured tools executed.',
       prompt: `User request: ${req.prompt}\n\nSpecialist outputs:\n\n${specialistBundle}`,
