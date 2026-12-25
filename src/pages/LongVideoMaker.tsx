@@ -44,12 +44,15 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
   const [lastPlan, setLastPlan] = useState<{ scenes: { title: string; prompt: string }[]; totalDurationSec: number } | null>(null);
   useEffect(() => {
     fetchProviderStatuses().then(setProviderStatuses).catch(() => setProviderStatuses([]));
-  }, []);
+  }, [user?.uid]);
 
   const connectedProviderIds = new Set(providerStatuses.filter((provider) => provider.connected).map((provider) => provider.id));
   const plannerModels = AI_MODELS.filter((model) =>
     model.supportsTextChat && model.apiProviderId && model.apiModelId && model.pricing !== 'paid_only' && connectedProviderIds.has(model.apiProviderId),
-  );
+  ).sort((a, b) => {
+    const priority = (providerId: string | null) => providerId === 'openrouter' ? 0 : providerId === 'cloudflare' ? 1 : providerId === 'groq' ? 2 : providerId === 'gemini' ? 3 : 4;
+    return priority(a.apiProviderId) - priority(b.apiProviderId);
+  });
   const plannerModel = plannerModels.find((model) => model.id === plannerModelId) ?? plannerModels[0] ?? null;
   const needsPlannerConsent = Boolean(plannerModel && plannerModel.pricing !== 'completely_free');
 
@@ -58,9 +61,11 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
   const rate = selected
     ? selected.pricingEstimate.byResolution[resolution] ?? Object.values(selected.pricingEstimate.byResolution)[0]
     : undefined;
-  const estimatedUsd = !selected || selected.pricingEstimate.type === 'local_free'
-    ? 0
-    : typeof rate !== 'number'
+  const estimatedUsd = !selected
+    ? null
+    : selected.pricingEstimate.type === 'local_free'
+      ? 0
+      : typeof rate !== 'number'
       ? null
       : Number(((selected.pricingEstimate.type === 'per_clip' ? rate * sceneCount : rate * totalDurationSec)).toFixed(2));
   const needsConsent = Boolean(selected && selected.pricingTier !== 'completely_free');
