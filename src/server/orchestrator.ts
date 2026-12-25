@@ -107,11 +107,12 @@ function selectOrchestrationPlannerTarget(
   return null;
 }
 
-function buildTextCatalogSummary(connectedProviderIds: string[], confirmProviderUsage: boolean): string {
+function buildTextCatalogSummary(connectedProviderIds: string[], confirmProviderUsage: boolean, plannerProviderId: ProviderId): string {
   return AI_MODELS.filter((model) =>
     model.supportsTextChat && model.apiProviderId && model.apiModelId &&
     model.availability === 'operational' && connectedProviderIds.includes(model.apiProviderId) &&
-    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier')),
+    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing === 'limited_free_tier')) &&
+    (model.apiProviderId !== 'gemini' || plannerProviderId === 'gemini'),
   ).map((model) => '- ' + model.id + ': ' + model.name + ' (' + model.vendor + ', category: ' + model.categoryId + ', provider: ' + model.apiProviderId + ')').join('\n');
 }
 
@@ -381,7 +382,7 @@ Analyze the user's request and decompose it into the optimal set of specialist s
 Mode: ${mode}
 Currently connected live API providers: ${connectedProviderIds.join(', ') || 'none'}
 Available text-capable catalog models:
-${buildTextCatalogSummary(connectedProviderIds, confirmProviderUsage)}
+${buildTextCatalogSummary(connectedProviderIds, confirmProviderUsage, plannerTarget.providerId)}
 ${attachmentSummary}
 
 Rules:
