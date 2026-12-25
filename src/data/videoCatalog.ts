@@ -526,61 +526,35 @@ export function getClipPlan(
 /**
  * Calculates a transparent estimated USD cost before generation.
  */
-export function estimateVideoCost(
+export function estimateVideoCostForClipDurations(
   spec: VideoModelSpec,
-  durationSec: number,
+  clipDurations: number[],
   resolution: VideoResolution,
 ): VideoCostCalculation {
-  const plan = getClipPlan(spec, durationSec);
-  const effectiveDuration = plan.clipDurations.reduce((sum, d) => sum + d, 0);
+  const safeDurations = clipDurations.length > 0 ? clipDurations : [spec.nativeDurationsSec[0] ?? 5];
+  const effectiveDuration = safeDurations.reduce((sum, duration) => sum + duration, 0);
+  const clips = safeDurations.length;
+  const isStitched = clips > 1;
 
   if (spec.pricingEstimate.type === 'local_free') {
-    return {
-      usd: 0,
-      clips: plan.clips,
-      clipDurations: plan.clipDurations,
-      isStitched: plan.isStitched,
-      label: '$0.00 (local GPU)',
-      breakdown: 'Open-source weights run on your own hardware with no API charge.',
-    };
+    return { usd: 0, clips, clipDurations: safeDurations, isStitched, label: '$0.00 (local GPU)', breakdown: 'Open-source weights run on your own hardware with no API charge.' };
   }
 
   const fallbackRate = Object.values(spec.pricingEstimate.byResolution)[0];
   const rate = spec.pricingEstimate.byResolution[resolution] ?? fallbackRate;
   if (typeof rate !== 'number') {
-    return {
-      usd: null,
-      clips: plan.clips,
-      clipDurations: plan.clipDurations,
-      isStitched: plan.isStitched,
-      label: spec.pricingEstimate.unitLabel,
-      breakdown: spec.pricingEstimate.note,
-    };
+    return { usd: null, clips, clipDurations: safeDurations, isStitched, label: spec.pricingEstimate.unitLabel, breakdown: spec.pricingEstimate.note };
   }
 
   if (spec.pricingEstimate.type === 'per_clip') {
-    const total = Number((rate * plan.clips).toFixed(2));
-    return {
-      usd: total,
-      clips: plan.clips,
-      clipDurations: plan.clipDurations,
-      isStitched: plan.isStitched,
-      label: `Est. ~$${total.toFixed(2)}`,
-      breakdown: plan.isStitched
-        ? `${plan.clips} × ${plan.clipDurations[0]}s clips × $${rate.toFixed(2)}/clip`
-        : `1 × ${effectiveDuration}s clip × $${rate.toFixed(2)}/clip`,
-    };
+    const total = Number((rate * clips).toFixed(2));
+    return { usd: total, clips, clipDurations: safeDurations, isStitched, label: 'Est. ~$' + total.toFixed(2), breakdown: clips > 1 ? clips + ' × generated scene clips × $' + rate.toFixed(2) + '/clip' : '1 × ' + effectiveDuration + 's clip × $' + rate.toFixed(2) + '/clip' };
   }
 
   const total = Number((rate * effectiveDuration).toFixed(2));
-  return {
-    usd: total,
-    clips: plan.clips,
-    clipDurations: plan.clipDurations,
-    isStitched: plan.isStitched,
-    label: `Est. ~$${total.toFixed(2)}`,
-    breakdown: plan.isStitched
-      ? `${plan.clips} stitched clips (${effectiveDuration}s total) × $${rate.toFixed(rate < 0.05 ? 4 : 3)}/s at ${resolution}`
-      : `${effectiveDuration}s native × $${rate.toFixed(rate < 0.05 ? 4 : 3)}/s at ${resolution}`,
-  };
+  return { usd: total, clips, clipDurations: safeDurations, isStitched, label: 'Est. ~$' + total.toFixed(2), breakdown: effectiveDuration + ' generated seconds × $' + rate.toFixed(rate < 0.05 ? 4 : 3) + '/s at ' + resolution };
+}
+
+export function estimateVideoCost(spec: VideoModelSpec, durationSec: number, resolution: VideoResolution): VideoCostCalculation {
+  return estimateVideoCostForClipDurations(spec, getClipPlan(spec, durationSec).clipDurations, resolution);
 }
