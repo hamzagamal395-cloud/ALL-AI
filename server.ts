@@ -1278,7 +1278,7 @@ const submitVideoSchema = z.object({
   enhancedPrompt: z.string().max(4000).nullable().optional(),
   style: z.string().max(80).optional(),
   aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
-  durationSec: z.number().int().min(3).max(120).default(5),
+  durationSec: z.number().int().min(3).max(240).default(5),
   resolution: z.enum(['480p', '540p', '720p', '1080p', '1440p', '2160p']).default('720p'),
   referenceImageDataUrl: z.string().max(7_000_000).optional(),
   sourceVideoUrl: z.string().url().max(1000).optional(),
@@ -1314,15 +1314,6 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     return;
   }
 
-  const requiresSpendConsent = spec.pricingTier !== 'completely_free';
-  if (requiresSpendConsent && !data.confirmPotentialCharges) {
-    res.status(402).json({
-      error: `${spec.name} may consume trial credits or incur provider charges. Review the displayed estimate and explicitly confirm this single generation before submitting.`,
-      requiresConfirmation: true,
-      pricingTier: spec.pricingTier,
-    });
-    return;
-  }
 
   if (!spec.providerId || !spec.apiModelId) {
     res.status(400).json({
@@ -1412,6 +1403,458 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     ? { clips: data.scenePrompts!.length, clipDurations: data.scenePrompts!.map(() => data.sceneDurationSec!), isStitched: true }
     : getClipPlan(spec, data.durationSec);
   const estimatedCost = estimateVideoCostForClipDurations(spec, clipPlan.clipDurations, effectiveResolution);
+  const requiresSpendConsent = spec.pricingTier !== 'completely_free';
+  if (requiresSpendConsent && !data.confirmPotentialCharges) {
+    const estimateText = estimatedCost.usd === null ? estimatedCost.label : '
+  const started = Date.now();
+  try {
+    let finalRow;
+
+    if (clipPlan.isStitched && adapter.poll) {
+      const submittedClips = await Promise.all(
+        clipPlan.clipDurations.map(async (clipDur, idx) => {
+          const clipOut = await adapter.submit({
+            apiKey,
+            apiModelId: spec.apiModelId!,
+            mode: data.mode,
+            prompt: data.scenePrompts?.[idx] ?? buildStitchPrompt(effectivePrompt, idx, clipPlan.clips),
+            aspectRatio: effectiveAspect,
+            durationSec: clipDur,
+            resolution: effectiveResolution,
+            referenceImageDataUrl: data.referenceImageDataUrl,
+            sourceVideoUrl: data.sourceVideoUrl,
+            cameraMotion: data.cameraMotion,
+            generateAudio: data.generateAudio,
+          });
+          return {
+            index: idx,
+            durationSec: clipDur,
+            externalJobId: clipOut.externalJobId,
+            pollUrl: clipOut.pollUrl ?? null,
+            status: clipOut.status,
+            outputVideoUrl: clipOut.outputVideoUrl ?? null,
+            errorMessage: clipOut.errorMessage ?? null,
+          };
+        }),
+      );
+
+      const hasFailure = submittedClips.some((c) => c.status === 'failed');
+      finalRow = await createVideoJobRow({
+        userId: req.dbUser!.id,
+        providerId: spec.providerId,
+        modelId: spec.id,
+        modelName: spec.name,
+        mode: data.mode,
+        prompt: data.prompt,
+        enhancedPrompt: data.enhancedPrompt ?? null,
+        style: data.style ?? null,
+        aspectRatio: effectiveAspect,
+        durationSec: data.durationSec,
+        resolution: effectiveResolution,
+        status: hasFailure ? 'failed' : 'queued',
+        externalJobId: encodeStitchEnvelope(submittedClips),
+        pollUrl: null,
+        outputVideoUrl: null,
+        errorMessage: submittedClips.find((c) => c.errorMessage)?.errorMessage ?? null,
+      });
+    } else {
+      const submitted = await adapter.submit({
+        apiKey,
+        apiModelId: spec.apiModelId,
+        mode: data.mode,
+        prompt: effectivePrompt,
+        aspectRatio: effectiveAspect,
+        durationSec: data.durationSec,
+        resolution: effectiveResolution,
+        referenceImageDataUrl: data.referenceImageDataUrl,
+        sourceVideoUrl: data.sourceVideoUrl,
+            cameraMotion: data.cameraMotion,
+            generateAudio: data.generateAudio,
+      });
+
+      const row = await createVideoJobRow({
+        userId: req.dbUser!.id,
+        providerId: spec.providerId,
+        modelId: spec.id,
+        modelName: spec.name,
+        mode: data.mode,
+        prompt: data.prompt,
+        enhancedPrompt: data.enhancedPrompt ?? null,
+        style: data.style ?? null,
+        aspectRatio: effectiveAspect,
+        durationSec: data.durationSec,
+        resolution: effectiveResolution,
+        status: submitted.status,
+        externalJobId: submitted.externalJobId,
+        pollUrl: submitted.pollUrl ?? null,
+        outputVideoUrl: submitted.outputVideoUrl ?? null,
+        errorMessage: submitted.errorMessage ?? null,
+      });
+
+      finalRow = row;
+      if (submitted.videoBuffer) {
+        const filename = await saveVideoBuffer(row.id, submitted.videoBuffer);
+        const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+          localFilename: filename,
+          status: 'succeeded',
+        });
+        if (updated) finalRow = updated;
+      } else if (submitted.status === 'succeeded' && submitted.outputVideoUrl) {
+        // Persist immediate provider outputs locally so CDN URLs do not become
+        // the only copy in a user's video history.
+        try {
+          const outputHosts =
+            spec.providerId === 'replicate'
+              ? ['replicate.delivery']
+              : spec.providerId === 'fal'
+                ? ['fal.media']
+                : [];
+          if (outputHosts.length === 0) {
+            throw new Error('No trusted archival host is configured for this provider.');
+          }
+          const downloaded = await downloadRemoteVideoBuffer(submitted.outputVideoUrl, outputHosts);
+          const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            localFilename: filename,
+            outputVideoUrl: null,
+            status: 'succeeded',
+          });
+          if (updated) finalRow = updated;
+        } catch (downloadError) {
+          console.warn(
+            'Video rendered successfully but could not be cached locally:',
+            downloadError,
+          );
+        }
+      }
+    }
+
+    await recordUsageLog({
+      userId: req.dbUser!.id,
+      providerId: spec.providerId,
+      modelId: spec.apiModelId,
+      category: 'video',
+      taskType: data.mode,
+      inputTokensEst: Math.ceil(effectivePrompt.length / 4),
+      outputTokensEst: 0,
+      latencyMs: Date.now() - started,
+      status: finalRow.status === 'failed' ? 'error' : 'ok',
+    });
+
+    res.status(201).json({ job: serializeVideoJob(finalRow) });
+  } catch (error) {
+    console.error('Video job submission error:', error);
+    const message = error instanceof Error ? error.message : 'Video generation submission failed.';
+    await recordUsageLog({
+      userId: req.dbUser!.id,
+      providerId: spec.providerId,
+      modelId: spec.apiModelId,
+      category: 'video',
+      taskType: data.mode,
+      inputTokensEst: Math.ceil(effectivePrompt.length / 4),
+      outputTokensEst: 0,
+      latencyMs: Date.now() - started,
+      status: 'error',
+    });
+    res.status(502).json({ error: message });
+  }
+});
+
+app.get('/api/video/jobs', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rows = await listVideoJobsForUser(req.dbUser!.id);
+    res.json({ jobs: rows.map(serializeVideoJob) });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to list video jobs.' });
+  }
+});
+
+app.get('/api/video/jobs/:id', requireAuth, videoPollLimiter, async (req: AuthRequest, res) => {
+  const idParse = z.string().uuid().safeParse(req.params['id']);
+  if (!idParse.success) {
+    res.status(400).json({ error: 'Invalid video job ID.' });
+    return;
+  }
+
+  try {
+    let row = await getVideoJobForUser(req.dbUser!.id, idParse.data);
+    if (!row) {
+      res.status(404).json({ error: 'Video job not found.' });
+      return;
+    }
+
+    if ((row.status === 'queued' || row.status === 'processing') && row.externalJobId) {
+      const adapter = getVideoAdapter(row.providerId);
+      const { decryptedKeys } = await resolveProvidersForUser(req.dbUser!.id);
+      const apiKey = isThirdPartyProvider(row.providerId)
+        ? decryptedKeys.get(row.providerId)
+        : undefined;
+
+      const stitchEnvelope = parseStitchEnvelope(row.externalJobId);
+
+      if (stitchEnvelope && adapter?.poll && apiKey) {
+        const updatedClips = await Promise.all(
+          stitchEnvelope.clips.map(async (clip) => {
+            if (
+              clip.status === 'succeeded' ||
+              clip.status === 'failed' ||
+              clip.status === 'canceled' ||
+              !clip.externalJobId
+            ) {
+              return clip;
+            }
+            const polled = await adapter.poll!(apiKey, clip.externalJobId, clip.pollUrl);
+            return {
+              ...clip,
+              status: polled.status,
+              outputVideoUrl: polled.outputVideoUrl ?? clip.outputVideoUrl,
+              errorMessage: polled.errorMessage ?? clip.errorMessage,
+            };
+          }),
+        );
+
+        const failedClip = updatedClips.find(
+          (c) => c.status === 'failed' || c.status === 'canceled',
+        );
+        const allSucceeded = updatedClips.every((c) => c.status === 'succeeded' && c.outputVideoUrl);
+        const encoded = encodeStitchEnvelope(updatedClips);
+
+        if (failedClip) {
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            status: 'failed',
+            externalJobId: encoded,
+            errorMessage:
+              failedClip.errorMessage || `Clip ${failedClip.index + 1} failed during rendering.`,
+          });
+          if (updated) row = updated;
+        } else if (allSucceeded) {
+          if (!activeStitchJobs.has(row.id)) {
+            activeStitchJobs.add(row.id);
+            try {
+              const stitched = await downloadAndStitchClips(
+                row.id,
+                updatedClips.map((c) => c.outputVideoUrl!),
+              );
+              const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+                status: 'succeeded',
+                localFilename: stitched.filename,
+                externalJobId: encoded,
+                errorMessage: null,
+              });
+              if (updated) row = updated;
+            } catch (stitchErr) {
+              const msg =
+                stitchErr instanceof Error ? stitchErr.message : 'Failed to stitch video clips.';
+              const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+                status: 'failed',
+                externalJobId: encoded,
+                errorMessage: msg,
+              });
+              if (updated) row = updated;
+            } finally {
+              activeStitchJobs.delete(row.id);
+            }
+          } else {
+            const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+              status: 'processing',
+              externalJobId: encoded,
+            });
+            if (updated) row = updated;
+          }
+        } else {
+          const anyProcessing = updatedClips.some(
+            (c) => c.status === 'processing' || c.status === 'succeeded',
+          );
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            status: anyProcessing ? 'processing' : 'queued',
+            externalJobId: encoded,
+          });
+          if (updated) row = updated;
+        }
+      } else if (adapter?.poll && apiKey) {
+        const polled = await adapter.poll(apiKey, row.externalJobId, row.pollUrl);
+        const outputUrl = polled.outputVideoUrl ?? row.outputVideoUrl;
+
+        if (polled.status === 'succeeded' && outputUrl && !row.localFilename) {
+          try {
+            const outputHosts =
+              row.providerId === 'replicate'
+                ? ['replicate.delivery']
+                : row.providerId === 'fal'
+                  ? ['fal.media']
+                  : [];
+            if (outputHosts.length === 0) {
+              throw new Error('No trusted archival host is configured for this provider.');
+            }
+            const downloaded = await downloadRemoteVideoBuffer(outputUrl, outputHosts);
+            const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+            const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+              status: 'succeeded',
+              localFilename: filename,
+              outputVideoUrl: null,
+              errorMessage: null,
+            });
+            if (updated) row = updated;
+          } catch (downloadError) {
+            // Keep the provider URL playable if archival fails; do not turn a
+            // successful generation into a failed job because of storage trouble.
+            console.warn('Could not cache completed provider video locally:', downloadError);
+            const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+              status: 'succeeded',
+              outputVideoUrl: outputUrl,
+              errorMessage: polled.errorMessage ?? row.errorMessage,
+            });
+            if (updated) row = updated;
+          }
+        } else {
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            status: polled.status,
+            outputVideoUrl: outputUrl,
+            errorMessage: polled.errorMessage ?? row.errorMessage,
+          });
+          if (updated) row = updated;
+        }
+      }
+    }
+
+    res.json({ job: serializeVideoJob(row) });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to check video job.' });
+  }
+});
+
+app.delete('/api/video/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
+  const idParse = z.string().uuid().safeParse(req.params['id']);
+  if (!idParse.success) {
+    res.status(400).json({ error: 'Invalid video job ID.' });
+    return;
+  }
+
+  try {
+    const deleted = await deleteVideoJobForUser(req.dbUser!.id, idParse.data);
+    if (!deleted) {
+      res.status(404).json({ error: 'Video job not found.' });
+      return;
+    }
+    await deleteLocalVideo(deleted.localFilename);
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete video job.' });
+  }
+});
+
+app.get('/api/video/media/:id', async (req: AuthRequest, res) => {
+  const idParse = z.string().uuid().safeParse(req.params['id']);
+  if (!idParse.success) {
+    res.status(400).json({ error: 'Invalid video ID.' });
+    return;
+  }
+
+  try {
+    const row = await getVideoJobById(idParse.data);
+    if (!row || !row.localFilename) {
+      res.status(404).json({ error: 'Video file not found.' });
+      return;
+    }
+
+    const token = typeof req.query['t'] === 'string' ? req.query['t'] : '';
+    const authorizedBySession = req.dbUser?.id === row.userId;
+    const authorizedByToken = token ? verifySignedMediaToken(row.id, row.userId, token) : false;
+
+    if (!authorizedBySession && !authorizedByToken) {
+      res.status(401).json({ error: 'Unauthorized video access.' });
+      return;
+    }
+
+    // Signed media URLs are bearer credentials, so prevent shared/browser cache reuse.
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+
+    const safePath = resolveSafeVideoPath(row.localFilename);
+    if (!fs.existsSync(safePath)) {
+      res.status(404).json({ error: 'Temporary video file expired or missing.' });
+      return;
+    }
+
+    const stat = fs.statSync(safePath);
+    const totalSize = stat.size;
+    const rangeHeader = req.headers.range;
+    const wantsDownload = req.query['download'] === '1';
+
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    if (wantsDownload) {
+      res.setHeader('Content-Disposition', `attachment; filename="all-ai-${row.id}.mp4"`);
+    }
+
+    if (rangeHeader) {
+      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
+      if (match) {
+        const start = Number(match[1]);
+        const end = match[2] ? Math.min(Number(match[2]), totalSize - 1) : totalSize - 1;
+        if (start >= totalSize || end < start) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+          return;
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        fs.createReadStream(safePath, { start, end }).pipe(res);
+        return;
+      }
+    }
+
+    res.setHeader('Content-Length', String(totalSize));
+    fs.createReadStream(safePath).pipe(res);
+  } catch (error) {
+    console.error('Video media stream error:', error);
+    res.status(500).json({ error: 'Failed to stream video.' });
+  }
+});
+
+async function startServer() {
+  const isProd = process.env['NODE_ENV'] === 'production';
+
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found.' });
+        return;
+      }
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env['PORT'] || 3000);
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`ALL AI server listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
+ + estimatedCost.usd.toFixed(2);
+    res.status(402).json({
+      error: spec.name + ' requires one-time approval before using provider credits or paid usage. Estimated cost for this generation: ' + estimateText + '. ' + (isLongVideo ? clipPlan.clips + ' separate scene clips will be submitted.' : ''),
+      requiresConfirmation: true,
+      pricingTier: spec.pricingTier,
+      estimatedCostUsd: estimatedCost.usd,
+      clipCount: clipPlan.clips,
+    });
+    return;
+  }
 
   const started = Date.now();
   try {
