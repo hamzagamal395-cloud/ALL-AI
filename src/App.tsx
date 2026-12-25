@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { fetchCurrentUser, fetchProviderStatuses, saveUserTheme } from './lib/api.ts';
-import { auth, logOut, signInWithGoogle } from './lib/firebase.ts';
+import { auth, completeGoogleRedirect, logOut, signInWithGoogle } from './lib/firebase.ts';
 const ModelDetailDrawer = lazy(() =>
   import('./components/ModelDetailDrawer.tsx').then((module) => ({
     default: module.ModelDetailDrawer,
@@ -92,6 +92,17 @@ export default function App() {
     }
   }, []);
 
+  // Complete a Google redirect sign-in when the browser returns to the app.
+  useEffect(() => {
+    completeGoogleRedirect().catch((err) => {
+      console.error('Google redirect sign-in failed:', err);
+      const code = (err as { code?: string })?.code;
+      window.alert(code === 'auth/unauthorized-domain'
+        ? 'Google sign-in is blocked for this website. Add all-ai-production.up.railway.app to Firebase Authentication > Settings > Authorized domains.'
+        : `Google sign-in failed: ${code || (err as Error).message || 'Unknown error'}`);
+    });
+  }, []);
+
   // Firebase Auth listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
@@ -117,6 +128,15 @@ export default function App() {
       await signInWithGoogle();
     } catch (err) {
       console.error('Google Sign-In failed:', err);
+      const code = (err as { code?: string })?.code;
+      const message = code === 'auth/unauthorized-domain'
+        ? 'Google sign-in is blocked because this website domain is not authorized in Firebase. Add all-ai-production.up.railway.app under Firebase Authentication > Settings > Authorized domains.'
+        : code === 'auth/operation-not-allowed'
+          ? 'Google sign-in is not enabled. Enable the Google provider in Firebase Authentication > Sign-in method.'
+          : code === 'auth/popup-closed-by-user'
+            ? 'The Google sign-in window was closed before completing sign-in.'
+            : `Google sign-in failed (${code || 'unknown error'}): ${(err as Error).message || 'Please try again.'}`;
+      window.alert(message);
     }
   };
 
