@@ -1,4 +1,4 @@
-import { VIDEO_MODELS, VIDEO_MODEL_MAP, estimateVideoCost, getClipPlan } from '../../data/videoCatalog.ts';
+import { VIDEO_MODELS, VIDEO_MODEL_MAP, estimateVideoCost, estimateVideoCostForClipDurations, getClipPlan } from '../../data/videoCatalog.ts';
 import { createVideoJobRow, updateVideoJobRow } from '../../db/videoJobs.ts';
 import type { ThirdPartyProviderId } from '../../types/ecosystem.ts';
 import type { VideoAspectRatio, VideoJobRecord, VideoMode, VideoResolution } from '../../types/video.ts';
@@ -171,7 +171,11 @@ export function serializeJobRow(row: {
   const stitch = parseStitchEnvelope(row.externalJobId);
   const spec = VIDEO_MODEL_MAP[row.modelId];
   const resolution = row.resolution as VideoResolution;
-  const cost = spec ? estimateVideoCost(spec, row.durationSec, resolution) : null;
+  const cost = spec
+    ? stitch
+      ? estimateVideoCostForClipDurations(spec, stitch.clips.map((clip) => clip.durationSec), resolution)
+      : estimateVideoCost(spec, row.durationSec, resolution)
+    : null;
 
   return {
     id: row.id,
