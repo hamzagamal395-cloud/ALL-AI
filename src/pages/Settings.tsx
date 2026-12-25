@@ -296,7 +296,9 @@ export function Settings({
                             setKeyDrafts((prev) => ({ ...prev, [provider.id]: e.target.value }))
                           }
                           placeholder={
-                            provider.keyHint
+                            provider.id === 'cloudflare'
+                              ? '32-character Account ID:API Token…'
+                              : provider.keyHint
                               ? 'Enter a new key to replace stored key…'
                               : `Paste ${provider.name} API key…`
                           }
