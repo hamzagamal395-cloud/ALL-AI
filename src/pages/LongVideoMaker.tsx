@@ -156,7 +156,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
           </div>
         </div>
         <p className="mt-3 text-sm text-[#4E4762] dark:text-[#B7AFCB] max-w-3xl">
-          Describe the whole video once. The AI director creates connected scenes, locks character and visual continuity, sends every scene to the provider, then ALL AI joins the clips automatically. You do not need to manage separate generations.
+          Describe the whole video once. The AI director creates connected scenes, repeats the same character and visual references to improve continuity, sends every scene to the provider, then ALL AI joins the clips automatically. You do not need to manage separate generations.
         </p>
       </div>
 
