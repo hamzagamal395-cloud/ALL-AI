@@ -93,7 +93,8 @@ function selectOrchestrationPlannerTarget(
   const candidates = AI_MODELS.filter((model) => {
     if (!model.supportsTextChat || !model.apiProviderId || !model.apiModelId || (model.availability !== 'operational' && !(confirmProviderUsage && model.availability === 'beta'))) return false;
     if (!connectedProviderIds.includes(model.apiProviderId)) return false;
-    return model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free' && model.pricing !== 'paid_only');
+    if (model.pricing === 'paid_only') return false;
+    return model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free');
   }).sort((a, b) => priority(a.apiProviderId!) - priority(b.apiProviderId!));
   for (const model of candidates) {
     const providerId = model.apiProviderId!;
@@ -111,7 +112,8 @@ function buildTextCatalogSummary(connectedProviderIds: string[], confirmProvider
   return AI_MODELS.filter((model) =>
     model.supportsTextChat && model.apiProviderId && model.apiModelId &&
     (model.availability === 'operational' || (confirmProviderUsage && model.availability === 'beta')) && connectedProviderIds.includes(model.apiProviderId) &&
-    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free' && model.pricing !== 'paid_only')) &&
+    model.pricing !== 'paid_only' &&
+    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free')) &&
     (model.apiProviderId !== 'gemini' || plannerProviderId === 'gemini'),
   ).map((model) => '- ' + model.id + ': ' + model.name + ' (' + model.vendor + ', category: ' + model.categoryId + ', provider: ' + model.apiProviderId + ')').join('\n');
 }
@@ -297,10 +299,10 @@ function resolveExecutableTarget(
     confirmProviderUsage && Boolean(catalogEntry) &&
     catalogEntry!.pricing !== 'completely_free' && catalogEntry!.pricing !== 'paid_only';
   if (
-    recommendedProviderId &&
-    recommendedModelId &&
-    !isAutoRunAllowedApiTarget(recommendedProviderId, recommendedModelId) &&
-    !confirmedLimitedFreeTarget
+    catalogEntry?.pricing === 'paid_only' ||
+    (recommendedProviderId && recommendedModelId &&
+      !isAutoRunAllowedApiTarget(recommendedProviderId, recommendedModelId) &&
+      !confirmedLimitedFreeTarget)
   ) {
     if (!geminiReady) {
       throw new Error(
