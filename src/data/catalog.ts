@@ -310,6 +310,7 @@ export const AI_MODELS: AiModelEntry[] = [
     openSource: true,
     featured: true,
     popular: true,
+    autoRunAllowed: true,
   },
   {
     id: 'cloudflare-glm-4.7-flash',
@@ -331,6 +332,7 @@ export const AI_MODELS: AiModelEntry[] = [
     availability: 'operational',
     openSource: true,
     popular: true,
+    autoRunAllowed: true,
   },
   {
     id: 'nvidia-nemotron-3.5-lightning',
@@ -411,6 +413,7 @@ export const AI_MODELS: AiModelEntry[] = [
     availability: 'operational',
     openSource: false,
     popular: true,
+    autoRunAllowed: true,
   },
   {
     id: 'claude-free',
@@ -858,6 +861,7 @@ export const AI_MODELS: AiModelEntry[] = [
     supportsTextChat: true,
     availability: 'operational',
     openSource: true,
+    autoRunAllowed: true,
   },
   {
     id: 'grammarly-free',
