@@ -442,6 +442,12 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   const { statuses, decryptedKeys } = await resolveProvidersForUser(req.userId);
   const geminiReady = isGeminiConfigured();
   const connectedIds = statuses.filter((s) => s.connected).map((s) => s.id);
+  const plannerTarget = selectOrchestrationPlannerTarget(
+    connectedIds,
+    decryptedKeys,
+    geminiReady,
+    req.confirmProviderUsage === true,
+  );
   const attachments = req.attachments ?? [];
   const hasNativeBinaryMedia = attachments.some(
     (a) => a.fileKind === 'image' || a.fileKind === 'video' || a.extension === 'pdf',
@@ -458,9 +464,9 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   // ALL AI's own video router instead of a text-only model or side-by-side chat model.
   // The video tool only auto-dispatches truly zero-cost hosted providers; any provider
   // that may consume credits or money is sent to Video Studio for one-time consent.
-  if (geminiReady && attachments.length === 0) {
+  if (plannerTarget && attachments.length === 0) {
     req.onStatus?.('Checking video capabilities…');
-    const videoIntent = await detectVideoIntent(req.prompt);
+    const videoIntent = await detectVideoIntent(req.prompt, plannerTarget);
     if (videoIntent.intent !== 'none') {
       req.onStatus?.(
         videoIntent.intent === 'generate_video'
@@ -901,15 +907,9 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   );
 
   // Fast path: Auto mode with attachments goes directly to Gemini Helium for minimal latency & native multimodal understanding
-  const plannerTarget = selectOrchestrationPlannerTarget(
-    connectedIds,
-    decryptedKeys,
-    geminiReady,
-    req.confirmProviderUsage === true,
-  );
-
   // Use Gemini directly only for native binary multimodal analysis. Text planning
   // otherwise prefers a connected zero-cost router, then other explicitly approved providers.
+
   const rawPlan =
     geminiReady && req.mode === 'auto' && attachments.length > 0 && hasNativeBinaryMedia
       ? {
