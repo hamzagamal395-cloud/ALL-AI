@@ -8,7 +8,7 @@ import multer from 'multer';
 import { getUploadBatchValidationError, MULTIPART_LIMITS, MAX_UPLOAD_FILES } from './src/server/attachments/uploadLimits.ts';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
-import { AI_MODELS } from './src/data/catalog.ts';
+import { AI_MODELS, findModelByApiTarget, requiresProviderUsageConfirmation } from './src/data/catalog.ts';
 import {
   PRICING_TIER_LABELS,
   VIDEO_MODEL_MAP,
@@ -1234,13 +1234,34 @@ const longVideoPlanSchema = z.object({
   sceneDurationSec: z.number().int().min(3).max(20),
   style: z.string().max(80).default('Cinematic'),
   aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
+  plannerModelId: z.string().min(1).max(120),
+  confirmPlannerUsage: z.boolean().default(false),
 });
 
-app.post('/api/video/long/plan', videoEnhanceLimiter, async (req: AuthRequest, res) => {
+app.post('/api/video/long/plan', requireAuth, videoEnhanceLimiter, async (req: AuthRequest, res) => {
   const parsed = longVideoPlanSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid long-video plan.' }); return; }
   try {
-    const plan = await planLongVideoScenes(parsed.data);
+    const model = AI_MODELS.find((entry) => entry.id === parsed.data.plannerModelId);
+    if (!model || !model.supportsTextChat || !model.apiProviderId || !model.apiModelId || model.pricing === 'paid_only') {
+      res.status(400).json({ error: 'Choose a supported connected text model that is not paid-only.' });
+      return;
+    }
+    if (requiresProviderUsageConfirmation(model) && !parsed.data.confirmPlannerUsage) {
+      res.status(402).json({ error: model.name + ' uses a limited provider quota or credits. Confirm its use before planning the scenes.', requiresConfirmation: true });
+      return;
+    }
+    const { statuses, decryptedKeys } = await resolveProvidersForUser(req.dbUser!.id);
+    const connected = statuses.some((status) => status.id === model.apiProviderId && status.connected);
+    if (!connected) { res.status(400).json({ error: 'Connect the selected scene-planning provider in Settings first.' }); return; }
+    const apiKey = model.apiProviderId === 'gemini' ? undefined : decryptedKeys.get(model.apiProviderId as ThirdPartyProviderId);
+    if (model.apiProviderId !== 'gemini' && !apiKey) { res.status(400).json({ error: 'The selected provider key is not active.' }); return; }
+    const plan = await planLongVideoScenes({
+      ...parsed.data,
+      plannerProviderId: model.apiProviderId,
+      plannerModelId: model.apiModelId,
+      apiKey,
+    });
     res.json({ plan });
   } catch (error) {
     res.status(502).json({ error: error instanceof Error ? error.message : 'Could not plan the long video.' });
