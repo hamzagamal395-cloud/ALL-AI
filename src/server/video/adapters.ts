@@ -3,17 +3,6 @@ import type { VideoAspectRatio, VideoJobStatus, VideoResolution } from '../../ty
 import type { VideoPollOutput, VideoProviderAdapter, VideoSubmitInput, VideoSubmitOutput } from './types.ts';
 import { readResponseBufferLimited } from './storage.ts';
 
-function aspectToSiliconFlowSize(aspect: VideoAspectRatio, resolution: VideoResolution): string {
-  if (resolution === '480p') {
-    if (aspect === '9:16') return '480x832';
-    if (aspect === '1:1') return '640x640';
-    return '832x480';
-  }
-  if (aspect === '9:16') return '720x1280';
-  if (aspect === '1:1') return '960x960';
-  return '1280x720';
-}
-
 const REPLICATE_LTX_FRAME_STEPS: Array<{ sec: number; frames: number }> = [
   { sec: 4, frames: 97 },
   { sec: 5, frames: 129 },
