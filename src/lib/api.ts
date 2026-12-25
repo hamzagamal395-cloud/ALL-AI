@@ -12,6 +12,7 @@ import type {
 } from '../types/ecosystem.ts';
 import type {
   VideoAspectRatio,
+  VideoCameraMotion,
   VideoJobRecord,
   VideoMode,
   VideoModelWithStatus,
@@ -172,6 +173,8 @@ export async function streamOrchestrateApi(
     prompt: string;
     mode: OrchestrationMode;
     selectedModelIds?: string[];
+    /** One-turn acknowledgement before manually running external limited-free or paid APIs. */
+    confirmProviderUsage?: boolean;
     conversationId?: string | null;
     attachmentIds?: string[];
     guestTokens?: Record<string, string>;
@@ -257,6 +260,8 @@ export async function runOrchestrate(params: {
   prompt: string;
   mode: OrchestrationMode;
   selectedModelIds?: string[];
+  /** One-turn acknowledgement before manually running external limited-free or paid APIs. */
+  confirmProviderUsage?: boolean;
   conversationId?: string | null;
   attachmentIds?: string[];
   guestTokens?: Record<string, string>;
@@ -288,6 +293,50 @@ export async function fetchVideoCatalog(): Promise<VideoModelWithStatus[]> {
   return data.models;
 }
 
+export interface LongVideoPlanApiResult {
+  continuityBible: string;
+  sceneDurationSec: number;
+  totalDurationSec: number;
+  scenes: { title: string; prompt: string; transition: string; durationSec: number }[];
+}
+
+export async function planLongVideoApi(params: {
+  prompt: string;
+  sceneCount: number;
+  sceneDurationSec: number;
+  style: string;
+  aspectRatio: VideoAspectRatio;
+  plannerModelId: string;
+  confirmPlannerUsage: boolean;
+}): Promise<LongVideoPlanApiResult> {
+  const headers = await optionalAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/video/long/plan', { method: 'POST', headers, body: JSON.stringify(params) });
+  const data = await parseJson<{ plan: LongVideoPlanApiResult }>(res);
+  return data.plan;
+}
+
+export async function submitLongVideoApi(params: {
+  modelId: string;
+  prompt: string;
+  style: string;
+  aspectRatio: VideoAspectRatio;
+  resolution: VideoResolution;
+  sceneDurationSec: number;
+  continuityBible: string;
+  scenePrompts: string[];
+  confirmPotentialCharges: boolean;
+}): Promise<VideoJobRecord> {
+  const res = await authFetch('/api/video/jobs', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...params,
+      mode: 'text_to_video',
+      durationSec: params.sceneDurationSec * params.scenePrompts.length,
+    }),
+  });
+  const data = await parseJson<{ job: VideoJobRecord }>(res);
+  return data.job;
+}
 export async function enhanceVideoPromptApi(params: {
   prompt: string;
   mode: VideoMode;
@@ -313,6 +362,10 @@ export async function submitVideoJobApi(params: {
   resolution: VideoResolution;
   referenceImageDataUrl?: string;
   sourceVideoUrl?: string;
+  cameraMotion?: VideoCameraMotion | null;
+  generateAudio?: boolean;
+  /** Per-generation consent for any provider that may consume credits or incur charges. */
+  confirmPotentialCharges?: boolean;
 }): Promise<VideoJobRecord> {
   const res = await authFetch('/api/video/jobs', {
     method: 'POST',

@@ -14,11 +14,13 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import type { User } from 'firebase/auth';
+import { LongVideoMaker } from './LongVideoMaker.tsx';
 import {
   PRICING_TIER_LABELS,
   VIDEO_STYLES,
   estimateVideoCost,
   getClipPlan,
+  getSupportedVideoDurations,
 } from '../data/videoCatalog.ts';
 import {
   deleteVideoJobApi,
@@ -30,6 +32,7 @@ import {
 } from '../lib/api.ts';
 import type {
   VideoAspectRatio,
+  VideoCameraMotion,
   VideoJobRecord,
   VideoMode,
   VideoModelWithStatus,
@@ -74,11 +77,18 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [durationSec, setDurationSec] = useState<number>(5);
   const [resolution, setResolution] = useState<VideoResolution>('720p');
+  const [cameraMotion, setCameraMotion] = useState<VideoCameraMotion | null>(null);
+  const [generateAudio, setGenerateAudio] = useState(true);
+  // Consent is per generation only; changing model/settings requires a fresh acknowledgement.
+  const [confirmPotentialCharges, setConfirmPotentialCharges] = useState(false);
 
   const [referenceImage, setReferenceImage] = useState<string | null>(null);
   const [referenceImageName, setReferenceImageName] = useState<string | null>(null);
   const [sourceVideoUrl, setSourceVideoUrl] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pollScheduleRef = useRef(
+    new Map<string, { attempts: number; lastAttemptAt: number; inFlight: boolean }>(),
+  );
 
   const [enhancing, setEnhancing] = useState(false);
   const [enhancement, setEnhancement] = useState<VideoPromptEnhanceResult | null>(null);
@@ -126,40 +136,68 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
 
   // Keep selected model compatible with chosen mode
   const modelsForMode = useMemo(
-    () => models.filter((m) => m.supportedModes.includes(mode)),
+    () => models.filter((m) => m.activatable && m.supportedModes.includes(mode)),
     [models, mode],
   );
 
   const selectedModel = useMemo(
-    () => models.find((m) => m.id === selectedModelId) ?? modelsForMode[0] ?? models[0] ?? null,
-    [models, modelsForMode, selectedModelId],
+    () => modelsForMode.find((m) => m.id === selectedModelId) ?? modelsForMode[0] ?? null,
+    [modelsForMode, selectedModelId],
+  );
+
+  const supportedDurations = useMemo(
+    () => selectedModel ? getSupportedVideoDurations(selectedModel, resolution) : [],
+    [selectedModel, resolution],
+  );
+
+  const supportsLtx25Controls = Boolean(
+    selectedModel?.apiModelId?.startsWith('lightricks/ltx-2.5/'),
   );
 
   useEffect(() => {
-    if (selectedModel && !selectedModel.supportedModes.includes(mode) && modelsForMode.length > 0) {
-      const preferred =
-        modelsForMode.find((m) => m.connected) ??
-        modelsForMode.find((m) => !m.requiresPaidApproval && m.providerId) ??
-        modelsForMode[0];
-      setSelectedModelId(preferred.id);
+    if (modelsForMode.length === 0 || modelsForMode.some((m) => m.id === selectedModelId)) {
+      return;
     }
-  }, [mode, modelsForMode, selectedModel]);
+    const preferred =
+      modelsForMode.find((m) => m.connected) ??
+      modelsForMode.find((m) => m.providerId) ??
+      modelsForMode[0];
+    setSelectedModelId(preferred.id);
+  }, [mode, modelsForMode, selectedModelId]);
 
-  // Clamp settings to selected model's real supported values
+  // Clamp settings to the selected model and resolution-specific provider limits.
   useEffect(() => {
     if (!selectedModel) return;
+
     if (!selectedModel.aspectRatios.includes(aspectRatio)) {
       setAspectRatio(selectedModel.aspectRatios[0]);
     }
-    if (!selectedModel.durationsSec.includes(durationSec)) {
-      setDurationSec(selectedModel.durationsSec[0]);
+
+    const compatibleResolution = selectedModel.resolutions.includes(resolution)
+      ? resolution
+      : selectedModel.resolutions[0];
+    if (compatibleResolution !== resolution) {
+      setResolution(compatibleResolution);
     }
-    if (!selectedModel.resolutions.includes(resolution)) {
-      setResolution(selectedModel.resolutions[0]);
+
+    const allowedDurations = getSupportedVideoDurations(selectedModel, compatibleResolution);
+    if (!allowedDurations.includes(durationSec)) {
+      setDurationSec(allowedDurations[0] ?? selectedModel.durationsSec[0]);
     }
   }, [selectedModel, aspectRatio, durationSec, resolution]);
 
-  // Poll any active queued/processing jobs every 4 seconds
+  useEffect(() => {
+    setConfirmPotentialCharges(false);
+  }, [selectedModelId, mode, durationSec, resolution, cameraMotion, generateAudio]);
+
+  useEffect(() => {
+    if (!supportsLtx25Controls) {
+      setCameraMotion(null);
+      setGenerateAudio(true);
+    }
+  }, [supportsLtx25Controls]);
+
+  // Back off provider polling from 5s to 20s to reduce API pressure on long jobs.
   const hasPendingJobs = useMemo(
     () => jobs.some((j) => j.status === 'queued' || j.status === 'processing'),
     [jobs],
@@ -167,17 +205,42 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
 
   useEffect(() => {
     if (!user || !hasPendingJobs) return;
+
     const timer = window.setInterval(async () => {
       const pending = jobs.filter((j) => j.status === 'queued' || j.status === 'processing');
-      for (const j of pending) {
+      const pendingIds = new Set(pending.map((job) => job.id));
+
+      for (const jobId of pollScheduleRef.current.keys()) {
+        if (!pendingIds.has(jobId)) pollScheduleRef.current.delete(jobId);
+      }
+
+      const now = Date.now();
+      for (const job of pending) {
+        let schedule = pollScheduleRef.current.get(job.id);
+        if (!schedule) {
+          schedule = { attempts: 0, lastAttemptAt: now, inFlight: false };
+          pollScheduleRef.current.set(job.id, schedule);
+          continue;
+        }
+
+        const intervalMs = Math.min(5000 * Math.pow(1.5, schedule.attempts), 20_000);
+        if (schedule.inFlight || now - schedule.lastAttemptAt < intervalMs) continue;
+
+        schedule.inFlight = true;
+        schedule.lastAttemptAt = now;
+        schedule.attempts += 1;
+
         try {
-          const updated = await pollVideoJobApi(j.id);
+          const updated = await pollVideoJobApi(job.id);
           setJobs((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
         } catch (err) {
           console.error('Video job poll failed:', err);
+        } finally {
+          schedule.inFlight = false;
         }
       }
-    }, 4000);
+    }, 1000);
+
     return () => window.clearInterval(timer);
   }, [user, hasPendingJobs, jobs]);
 
@@ -255,8 +318,20 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
       setError('Please enter a prompt describing the video you want to create.');
       return;
     }
+    if (!selectedModel.supportedModes.includes(mode)) {
+      setError('No available video model supports this generation mode yet.');
+      return;
+    }
     if (mode === 'image_to_video' && !referenceImage) {
       setError('Please upload a reference image for Image-to-Video generation.');
+      return;
+    }
+    if ((mode === 'video_to_video' || mode === 'extend') && !sourceVideoUrl.trim()) {
+      setError(
+        mode === 'extend'
+          ? 'Enter a source video HTTPS URL to extend the clip.'
+          : 'Enter a source video HTTPS URL to transform the clip.',
+      );
       return;
     }
 
@@ -276,12 +351,17 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
           (mode === 'video_to_video' || mode === 'extend') && sourceVideoUrl.trim()
             ? sourceVideoUrl.trim()
             : undefined,
+        cameraMotion: supportsLtx25Controls ? cameraMotion : null,
+        generateAudio: supportsLtx25Controls ? generateAudio : undefined,
+        confirmPotentialCharges,
       });
       setJobs((prev) => [created, ...prev]);
       setActiveJobId(created.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit video generation job.');
     } finally {
+      // Consent is deliberately single-use, including when a provider call fails.
+      setConfirmPotentialCharges(false);
       setSubmitting(false);
     }
   };
@@ -309,10 +389,12 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
 
   const canSubmit =
     Boolean(selectedModel?.connected) &&
-    !selectedModel?.requiresPaidApproval &&
     Boolean(selectedModel?.providerId) &&
+    Boolean(selectedModel?.supportedModes.includes(mode)) &&
     prompt.trim().length >= 3 &&
-    (mode !== 'image_to_video' || Boolean(referenceImage));
+    (mode !== 'image_to_video' || Boolean(referenceImage)) &&
+    ((mode !== 'video_to_video' && mode !== 'extend') || Boolean(sourceVideoUrl.trim())) &&
+    (selectedModel?.pricingTier === 'completely_free' || confirmPotentialCharges);
 
   return (
     <div className="max-w-[1320px] mx-auto px-5 lg:px-8 py-8 space-y-8">
@@ -336,16 +418,33 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
         </button>
       </div>
 
+      <LongVideoMaker
+        user={user}
+        models={models}
+        onSignIn={onSignIn}
+        onOpenSettings={onOpenSettings}
+        onJobCreated={(job) => {
+          setJobs((prev) => [job, ...prev]);
+          setActiveJobId(job.id);
+        }}
+      />
+
       {/* Mode Selector */}
       <div className="flex items-center gap-1 p-1 rounded-lg bg-[#EAE6F4] dark:bg-[#14111D] w-fit overflow-x-auto max-w-full">
         {MODE_TABS.map((t) => (
           <button
             key={t.id}
+            disabled={models.length > 0 && !models.some((m) => m.activatable && m.supportedModes.includes(t.id))}
+            title={
+              models.length > 0 && !models.some((m) => m.activatable && m.supportedModes.includes(t.id))
+                ? 'No configured integration currently supports this mode.'
+                : undefined
+            }
             onClick={() => {
               setMode(t.id);
               setError(null);
             }}
-            className={`px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
               mode === t.id
                 ? 'bg-[#FFFFFF] dark:bg-violet-600 text-[#14111D] dark:text-white shadow-xs'
                 : 'text-[#5A536F] dark:text-[#9D95B4] hover:text-[#14111D] dark:hover:text-white'
@@ -494,6 +593,14 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
             </div>
           )}
 
+          {mode === 'image_to_video' && selectedModel?.providerId === 'fal' && (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/8 p-3 text-[12px] leading-relaxed text-amber-900 dark:text-amber-200">
+              Fal requires a hosted image URL. ALL AI will upload this reference image to Fal CDN
+              for the model to read. The link is publicly accessible and is set to expire after one
+              hour. Do not submit an image you are not comfortable sharing with Fal.
+            </p>
+          )}
+
           {/* Source Video URL (Video-to-Video / Extend) */}
           {(mode === 'video_to_video' || mode === 'extend') && (
             <div className="space-y-1.5">
@@ -501,7 +608,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 htmlFor="source-video-url"
                 className="text-[13px] font-semibold text-[#14111D] dark:text-white"
               >
-                Source Video URL (HTTPS)
+                Source Video URL (HTTPS) · required
               </label>
               <input
                 id="source-video-url"
@@ -616,6 +723,51 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
             </div>
           </div>
 
+          {supportsLtx25Controls && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label
+                  htmlFor="video-camera-motion"
+                  className="block text-[12px] text-[#6D6682] dark:text-[#8E86A6] mb-1"
+                >
+                  Camera Motion
+                </label>
+                <select
+                  id="video-camera-motion"
+                  value={cameraMotion ?? ''}
+                  onChange={(e) =>
+                    setCameraMotion(e.target.value ? e.target.value as VideoCameraMotion : null)
+                  }
+                  className="w-full rounded-lg bg-[#FAF9FC] dark:bg-[#14111D] border border-[#DBD5E8] dark:border-[#262035] px-3 py-2 text-[13px] text-[#14111D] dark:text-white focus:border-violet-500 focus:outline-none"
+                >
+                  <option value="">Follow prompt</option>
+                  <option value="dolly_in">Dolly in</option>
+                  <option value="dolly_out">Dolly out</option>
+                  <option value="dolly_left">Dolly left</option>
+                  <option value="dolly_right">Dolly right</option>
+                  <option value="jib_up">Jib up</option>
+                  <option value="jib_down">Jib down</option>
+                  <option value="static">Static camera</option>
+                  <option value="focus_shift">Focus shift</option>
+                </select>
+              </div>
+              <label className="flex items-start gap-2.5 rounded-lg border border-[#DBD5E8] dark:border-[#262035] bg-[#FAF9FC] dark:bg-[#14111D] px-3 py-2.5 text-[12px] text-[#514A64] dark:text-[#CFC8E2] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={generateAudio}
+                  onChange={(event) => setGenerateAudio(event.target.checked)}
+                  className="mt-0.5 accent-violet-600"
+                />
+                <span>
+                  <strong className="block text-[#14111D] dark:text-white mb-0.5">
+                    Generate synchronized audio
+                  </strong>
+                  Include native ambient sound and audio with the video.
+                </span>
+              </label>
+            </div>
+          )}
+
           {/* Dynamic Per-Model Duration Selector */}
           {selectedModel && (
             <div className="space-y-2 pt-1">
@@ -624,7 +776,9 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                   Duration
                 </span>
                 <span className="text-[11px] font-mono text-[#6D6682] dark:text-[#968EAD] tabular-nums">
-                  {selectedModel.maxNativeDurationSec}s native max
+                  {selectedModel.durationsByResolution
+                    ? `${Math.max(...supportedDurations)}s max at ${resolution}`
+                    : `${selectedModel.maxNativeDurationSec}s native max`}
                   {selectedModel.supportsMultiClipStitch
                     ? ` · up to ${Math.max(...selectedModel.durationsSec)}s stitched`
                     : ''}
@@ -637,7 +791,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 role="radiogroup"
                 aria-label="Video duration"
               >
-                {selectedModel.durationsSec.map((d) => {
+                {supportedDurations.map((d) => {
                   const plan = getClipPlan(selectedModel, d);
                   const active = durationSec === d;
                   return (
@@ -689,6 +843,27 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 {selectedCost.breakdown}
               </div>
             </div>
+          )}
+
+          {/* Per-generation spending consent: trial credits and "free" promotions can expire. */}
+          {selectedModel && selectedModel.pricingTier !== 'completely_free' && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/8 p-3.5 text-[12px] text-amber-900 dark:text-amber-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmPotentialCharges}
+                onChange={(event) => setConfirmPotentialCharges(event.target.checked)}
+                className="mt-0.5 accent-violet-600"
+              />
+              <span className="leading-relaxed">
+                <strong className="block mb-0.5">Confirm this generation may consume credits or cost money</strong>
+                {selectedModel.pricingTier === 'free_credits'
+                  ? 'This provider may offer promotional credits, but can charge after those credits run out. Check the provider balance and pricing before submitting.'
+                  : selectedModel.pricingTier === 'limited_free_tier'
+                    ? 'A limited trial may not cover this request. The provider may charge your account or require prepaid balance.'
+                    : 'This model is marked paid-only. Submitting this job may incur provider charges.'}
+                {' '}This approval applies only to this single generation.
+              </span>
+            </label>
           )}
 
           {/* Honest Action State */}
@@ -749,7 +924,9 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                 ? 'Sign in to Generate Video'
                 : submitting
                   ? 'Submitting job…'
-                  : 'Generate Video'}
+                  : selectedModel?.pricingTier !== 'completely_free'
+                    ? 'Confirm & Generate Video'
+                    : 'Generate Video'}
             </span>
           </button>
         </div>
@@ -777,7 +954,7 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                       <p className="text-[13px] text-[#9D95B4] max-w-md mx-auto tabular-nums">
                         {activeJob.isStitched && activeJob.clipCount
                           ? `Rendering ${activeJob.completedClips ?? 0} of ${activeJob.clipCount} clips, then stitching into one continuous ${activeJob.durationSec}s MP4 via ffmpeg.`
-                          : 'Tracking real asynchronous job progress automatically every 4 seconds.'}
+                          : 'Tracking job progress automatically. Polling backs off from 5 to 20 seconds to respect provider rate limits.'}
                       </p>
                       <button
                         type="button"
@@ -832,6 +1009,14 @@ export function VideoStudio({ user, onSignIn, onOpenSettings }: VideoStudioProps
                     <p className="text-[13px] text-[#4E4762] dark:text-[#ABA4C2] line-clamp-2">
                       {activeJob.prompt}
                     </p>
+                    {activeJob.status === 'succeeded' &&
+                      activeJob.videoUrl &&
+                      !activeJob.hasLocalFile && (
+                        <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                          This video is still hosted by the provider. Its link may expire, so
+                          download a copy while it is available.
+                        </p>
+                      )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">

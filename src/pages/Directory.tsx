@@ -31,7 +31,7 @@ export function Directory({ providers, onSelectModel }: DirectoryProps) {
             AI Tools Directory
           </h1>
           <p className="mt-1 text-[14px] text-[#5B5470] dark:text-[#9D95B4]">
-            Detailed matrix comparing pricing models, documented free-tier limits, direct web links,
+            Detailed matrix comparing pricing models, documented pricing tiers and usage limits, direct web links,
             and live API integration status.
           </p>
         </div>
@@ -121,10 +121,16 @@ export function Directory({ providers, onSelectModel }: DirectoryProps) {
                       className={
                         model.pricing === 'completely_free'
                           ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                          : 'text-[#524B65] dark:text-[#ABA4C2]'
+                          : model.pricing === 'paid_only'
+                            ? 'text-rose-700 dark:text-rose-400 font-medium'
+                            : 'text-[#524B65] dark:text-[#ABA4C2]'
                       }
                     >
-                      {model.pricing === 'completely_free' ? 'Completely Free' : 'Limited Free'}
+                      {model.pricing === 'completely_free'
+                        ? 'Completely Free'
+                        : model.pricing === 'paid_only'
+                          ? 'Paid Only'
+                          : 'Limited Free'}
                     </span>
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">

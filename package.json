@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "tsx server.ts",
+    "start": "drizzle-kit push --force && tsx server.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "node --import tsx --test src/data/catalog.test.ts src/data/videoCatalog.test.ts src/server/video/storage.test.ts src/server/video/stitcher.test.ts src/server/video/adapters.test.ts src/server/providers/openaiCompatible.test.ts src/server/crypto.test.ts src/server/middleware/auth.test.ts src/server/middleware/rateLimit.test.ts src/server/attachments/uploadLimits.test.ts src/server/attachments/processor.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -35,7 +36,7 @@
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
     "vite": "^8.3.0",
-    "xlsx": "^0.18.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.7"
   },
   "devDependencies": {

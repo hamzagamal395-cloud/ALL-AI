@@ -1,4 +1,10 @@
-import { AI_MODELS, MODEL_MAP } from '../data/catalog.ts';
+import {
+  AI_MODELS,
+  MODEL_MAP,
+  findModelByApiTarget,
+  isAutoRunAllowedApiTarget,
+  requiresProviderUsageConfirmation,
+} from '../data/catalog.ts';
 import type {
   CategoryId,
   ChatAttachmentKind,
@@ -69,9 +75,48 @@ const PLANNER_SCHEMA = {
   required: ['intent', 'complexity', 'summary', 'subtasks'],
 };
 
-const TEXT_CATALOG_SUMMARY = AI_MODELS.filter((m) => m.supportsTextChat)
-  .map((m) => `- ${m.id}: ${m.name} (${m.vendor}, category: ${m.categoryId}, provider: ${m.apiProviderId ?? 'web_only'})`)
-  .join('\n');
+interface OrchestrationPlannerTarget {
+  providerId: ProviderId;
+  modelId: string;
+  modelName: string;
+  apiKey?: string;
+}
+
+function selectOrchestrationPlannerTarget(
+  connectedProviderIds: string[],
+  decryptedKeys: Map<ThirdPartyProviderId, string>,
+  geminiReady: boolean,
+  confirmProviderUsage: boolean,
+): OrchestrationPlannerTarget | null {
+  const priority = (providerId: ProviderId) =>
+    providerId === 'openrouter' ? 0 : providerId === 'cloudflare' ? 1 : providerId === 'groq' ? 2 : providerId === 'sambanova' ? 3 : providerId === 'gemini' ? 4 : 5;
+  const candidates = AI_MODELS.filter((model) => {
+    if (!model.supportsTextChat || !model.apiProviderId || !model.apiModelId || (model.availability !== 'operational' && !(confirmProviderUsage && model.availability === 'beta'))) return false;
+    if (!connectedProviderIds.includes(model.apiProviderId)) return false;
+    if (model.pricing === 'paid_only') return false;
+    return model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free');
+  }).sort((a, b) => priority(a.apiProviderId!) - priority(b.apiProviderId!));
+  for (const model of candidates) {
+    const providerId = model.apiProviderId!;
+    if (providerId === 'gemini' && geminiReady) {
+      return { providerId, modelId: model.apiModelId!, modelName: model.name };
+    }
+    if (providerId !== 'gemini' && decryptedKeys.has(providerId)) {
+      return { providerId, modelId: model.apiModelId!, modelName: model.name, apiKey: decryptedKeys.get(providerId) };
+    }
+  }
+  return null;
+}
+
+function buildTextCatalogSummary(connectedProviderIds: string[], confirmProviderUsage: boolean, plannerProviderId: ProviderId): string {
+  return AI_MODELS.filter((model) =>
+    model.supportsTextChat && model.apiProviderId && model.apiModelId &&
+    (model.availability === 'operational' || (confirmProviderUsage && model.availability === 'beta')) && connectedProviderIds.includes(model.apiProviderId) &&
+    model.pricing !== 'paid_only' &&
+    (model.autoRunAllowed === true || (confirmProviderUsage && model.pricing !== 'completely_free')) &&
+    (model.apiProviderId !== 'gemini' || plannerProviderId === 'gemini'),
+  ).map((model) => '- ' + model.id + ': ' + model.name + ' (' + model.vendor + ', category: ' + model.categoryId + ', provider: ' + model.apiProviderId + ')').join('\n');
+}
 
 export interface ResolvedAttachmentInput {
   id: string;
@@ -90,6 +135,7 @@ export interface OrchestrateRequest {
   prompt: string;
   mode: OrchestrationMode;
   selectedModelIds?: string[];
+  confirmProviderUsage?: boolean;
   history?: ProviderMessage[];
   userId?: number;
   attachments?: ResolvedAttachmentInput[];
@@ -222,6 +268,7 @@ function resolveExecutableTarget(
   decryptedKeys: Map<ThirdPartyProviderId, string>,
   geminiReady: boolean,
   forceMultimodal: boolean,
+  confirmProviderUsage: boolean,
 ): {
   canRunDirectly: boolean;
   providerId: ProviderId;
@@ -242,6 +289,33 @@ function resolveExecutableTarget(
         recommendedProviderId !== 'gemini'
           ? `Automatically routed to Gemini Helium to analyze attached images, PDFs, or videos natively.`
           : undefined,
+    };
+  }
+
+  // Quota-limited providers can be used in Auto/Multi only after the user
+  // explicitly confirms provider usage for this turn. Paid-only models remain blocked.
+  const catalogEntry = findModelByApiTarget(recommendedProviderId, recommendedModelId);
+  const confirmedLimitedFreeTarget =
+    confirmProviderUsage && Boolean(catalogEntry) &&
+    catalogEntry!.pricing !== 'completely_free' && catalogEntry!.pricing !== 'paid_only';
+  if (
+    catalogEntry?.pricing === 'paid_only' ||
+    (recommendedProviderId && recommendedModelId &&
+      !isAutoRunAllowedApiTarget(recommendedProviderId, recommendedModelId) &&
+      !confirmedLimitedFreeTarget)
+  ) {
+    if (!geminiReady) {
+      throw new Error(
+        `${catalogEntry?.name ?? recommendedName} is not approved for automatic execution. Select it manually to review the provider's free-tier limits and approve potential charges.`,
+      );
+    }
+    return {
+      canRunDirectly: true,
+      providerId: 'gemini',
+      modelId: 'gemini-helium',
+      modelName: 'Gemini Helium (Automatic Routing Safety Fallback)',
+      substituted: true,
+      substitutionNote: `${catalogEntry?.name ?? recommendedName} is not approved for automatic execution. Gemini Helium handled this task instead; no external provider was called.`,
     };
   }
 
@@ -294,8 +368,10 @@ async function createOrchestrationPlan(
   mode: OrchestrationMode,
   connectedProviderIds: string[],
   attachments: ResolvedAttachmentInput[],
+  plannerTarget: OrchestrationPlannerTarget,
+  confirmProviderUsage: boolean,
 ): Promise<PlannerRawPlan> {
-  const gemini = getProviderAdapter('gemini');
+  const planner = getProviderAdapter(plannerTarget.providerId);
   const attachmentSummary =
     attachments.length > 0
       ? `\nAttached files (${attachments.length}):\n${attachments
@@ -309,7 +385,7 @@ Analyze the user's request and decompose it into the optimal set of specialist s
 Mode: ${mode}
 Currently connected live API providers: ${connectedProviderIds.join(', ') || 'none'}
 Available text-capable catalog models:
-${TEXT_CATALOG_SUMMARY}
+${buildTextCatalogSummary(connectedProviderIds, confirmProviderUsage, plannerTarget.providerId)}
 ${attachmentSummary}
 
 Rules:
@@ -319,18 +395,23 @@ Rules:
 - If the user attached images, PDFs, or videos, prefer "gemini-helium" because it natively supports multimodal input.
 - If the user asks about generating/editing videos or wants a video created, route to categoryId "video" and never claim ALL AI can only write scripts or storyboards.
 - Keep rationale brief, clear, and honest.
+- Return ONLY valid JSON matching this shape: {"intent":"...","complexity":"direct","summary":"...","subtasks":[{"role":"...","categoryId":"general","recommendedCatalogId":"...","task":"...","rationale":"..."}]}. Do not use Markdown fences or add commentary.
 
 User request:
 ${prompt}`;
 
-  const result = await gemini.generate({
-    modelId: 'gemini-3.5-flash-lite',
+  const result = await planner.generate({
+    modelId: plannerTarget.modelId,
+    apiKey: plannerTarget.apiKey,
     prompt: plannerPrompt,
     jsonSchema: PLANNER_SCHEMA,
   });
 
   try {
-    const parsed = JSON.parse(result.text.trim()) as PlannerRawPlan;
+    const cleaned = result.text.trim().replace(/^`{3}(?:json)?\s*/i, '').replace(/\s*`{3}$/i, '');
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as PlannerRawPlan;
     if (!Array.isArray(parsed.subtasks) || parsed.subtasks.length === 0) {
       throw new Error('Empty subtasks');
     }
@@ -344,7 +425,7 @@ ${prompt}`;
     return {
       intent: attachments.length > 0 ? 'File Analysis' : 'Direct Assistance',
       complexity: 'direct',
-      summary: 'Handled directly by Gemini Helium for low-latency synthesis.',
+      summary: 'Handled directly by ' + plannerTarget.modelName + ' after structured planning output was unavailable.',
       subtasks: [
         {
           role: attachments.length > 0 ? 'Multimodal File Analyst' : 'General Specialist',
@@ -352,22 +433,25 @@ ${prompt}`;
             ? 'coding'
             : attachments.some((a) => a.fileKind === 'spreadsheet')
               ? 'data'
-              : attachments.some((a) => a.fileKind === 'document')
-                ? 'documents'
-                : 'general',
-          recommendedCatalogId: 'gemini-helium',
+              : 'general',
+          recommendedCatalogId: AI_MODELS.find((model) => model.apiProviderId === plannerTarget.providerId && model.apiModelId === plannerTarget.modelId)?.id ?? 'chatgpt-free',
           task: prompt,
-          rationale: 'Active primary multimodal model ready for immediate analysis.',
+          rationale: 'Used the connected free-tier planner because a structured specialist plan was unavailable.',
         },
       ],
     };
   }
 }
-
 export async function runOrchestration(req: OrchestrateRequest): Promise<OrchestrateResult> {
   const { statuses, decryptedKeys } = await resolveProvidersForUser(req.userId);
   const geminiReady = isGeminiConfigured();
   const connectedIds = statuses.filter((s) => s.connected).map((s) => s.id);
+  const plannerTarget = selectOrchestrationPlannerTarget(
+    connectedIds,
+    decryptedKeys,
+    geminiReady,
+    req.confirmProviderUsage === true,
+  );
   const attachments = req.attachments ?? [];
   const hasNativeBinaryMedia = attachments.some(
     (a) => a.fileKind === 'image' || a.fileKind === 'video' || a.extension === 'pdf',
@@ -379,10 +463,103 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
     );
   }
 
+  // ---- CROSS-MODE VIDEO CAPABILITY ROUTING ----
+  // Run this before Manual and Compare so a capability question is answered by
+  // ALL AI's own video router instead of a text-only model or side-by-side chat model.
+  // The video tool only auto-dispatches truly zero-cost hosted providers; any provider
+  // that may consume credits or money is sent to Video Studio for one-time consent.
+  if (plannerTarget && attachments.length === 0) {
+    req.onStatus?.('Checking video capabilities…');
+    const videoIntent = await detectVideoIntent(req.prompt, plannerTarget);
+    if (videoIntent.intent !== 'none') {
+      req.onStatus?.(
+        videoIntent.intent === 'generate_video'
+          ? 'Routing video request to the safe video workflow…'
+          : 'Checking connected video generation capabilities…',
+      );
+      const videoRes = await runVideoToolFromChat({
+        userPrompt: req.prompt,
+        analysis: videoIntent,
+        userId: req.userId,
+        decryptedKeys,
+      });
+
+      if (videoRes.handled) {
+        const stepId = 'video-tool-1';
+        const step: DelegationStep = {
+          id: stepId,
+          role:
+            videoIntent.intent === 'generate_video'
+              ? 'Video Generation Router'
+              : 'Video Capability Router',
+          categoryId: 'video',
+          task: req.prompt,
+          recommendedModelName: videoRes.executedModelName,
+          recommendedProviderId: videoRes.executedProviderId,
+          executedProviderId: videoRes.executedProviderId,
+          executedModelId: videoRes.executedModelId,
+          executedModelName: videoRes.executedModelName,
+          rationale: videoRes.rationale,
+          substituted: false,
+          status: videoRes.status,
+          latencyMs: videoRes.latencyMs,
+          inputTokensEst: videoRes.inputTokensEst,
+          outputTokensEst: videoRes.outputTokensEst,
+        };
+
+        const outputStatus =
+          videoRes.status === 'completed'
+            ? 'ok'
+            : videoRes.status === 'unconfigured'
+              ? 'unconfigured'
+              : 'error';
+
+        const plan: OrchestrationPlan = {
+          intent:
+            videoIntent.intent === 'generate_video'
+              ? 'Video Generation Routing'
+              : 'Video Capability Check',
+          complexity: 'direct',
+          summary: videoRes.rationale,
+          steps: [step],
+          videoJobId: videoRes.videoJob?.id ?? null,
+          actionLinks: videoRes.actionLinks,
+        };
+        req.onPlan?.(plan);
+        req.onTextDelta?.(videoRes.responseText);
+
+        return {
+          content: videoRes.responseText,
+          plan,
+          outputs: [
+            {
+              stepId,
+              role: step.role,
+              providerId: videoRes.executedProviderId,
+              modelId: videoRes.executedModelId,
+              modelName: videoRes.executedModelName,
+              content: videoRes.responseText,
+              status: outputStatus,
+              latencyMs: videoRes.latencyMs,
+              inputTokensEst: videoRes.inputTokensEst,
+              outputTokensEst: videoRes.outputTokensEst,
+            },
+          ],
+          videoJob: videoRes.videoJob ?? null,
+        };
+      }
+    }
+  }
+
   // ---- MANUAL MODE: send directly to one selected model ----
   if (req.mode === 'manual') {
     const targetId = req.selectedModelIds?.[0] || 'gemini-helium';
     const entry = MODEL_MAP[targetId] ?? MODEL_MAP['gemini-helium'];
+    if (requiresProviderUsageConfirmation(entry) && !req.confirmProviderUsage) {
+      throw new Error(
+        `${entry.name} uses a limited-free or paid API. Review its free-tier limits and current plan, then confirm potential provider charges in the workspace before sending.`,
+      );
+    }
 
     const providerId = entry.apiProviderId;
     const isConnected =
@@ -523,6 +700,14 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
     const requested = (req.selectedModelIds ?? []).filter(Boolean).slice(0, 3);
     const targetIds =
       requested.length >= 2 ? requested : ['gemini-helium', 'gemini-3.5-flash-lite'];
+    const providerUsageTargets = targetIds
+      .map((id) => MODEL_MAP[id])
+      .filter((entry) => requiresProviderUsageConfirmation(entry));
+    if (providerUsageTargets.length > 0 && !req.confirmProviderUsage) {
+      throw new Error(
+        `This comparison includes models with limited-free or paid API usage: ${providerUsageTargets.map((entry) => entry.name).join(', ')}. Review their provider limits and confirm potential charges before sending.`,
+      );
+    }
 
     const textPrep = await prepareAttachmentContext(attachments, false, geminiReady, req.onStatus);
     const multiPrep = geminiReady
@@ -719,86 +904,6 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   }
 
   // ---- AUTO & MULTI-MODEL COLLABORATION MODES ----
-  // Check video tool intent when no raw uploaded files dominate the request
-  if (geminiReady && attachments.length === 0) {
-    req.onStatus?.('Analyzing request intent…');
-    const videoIntent = await detectVideoIntent(req.prompt);
-    if (videoIntent.intent !== 'none') {
-      req.onStatus?.('Routing to Video Generation Tool…');
-      const videoRes = await runVideoToolFromChat({
-        userPrompt: req.prompt,
-        analysis: videoIntent,
-        userId: req.userId,
-        decryptedKeys,
-      });
-
-      if (videoRes.handled) {
-        const stepId = 'video-tool-1';
-        const step: DelegationStep = {
-          id: stepId,
-          role:
-            videoIntent.intent === 'generate_video'
-              ? 'Video Generation Tool'
-              : 'Video Capability Router',
-          categoryId: 'video',
-          task: req.prompt,
-          recommendedModelName: videoRes.executedModelName,
-          recommendedProviderId: videoRes.executedProviderId,
-          executedProviderId: videoRes.executedProviderId,
-          executedModelId: videoRes.executedModelId,
-          executedModelName: videoRes.executedModelName,
-          rationale: videoRes.rationale,
-          substituted: false,
-          status: videoRes.status,
-          latencyMs: videoRes.latencyMs,
-          inputTokensEst: videoRes.inputTokensEst,
-          outputTokensEst: videoRes.outputTokensEst,
-        };
-
-        const outputStatus =
-          videoRes.status === 'completed'
-            ? 'ok'
-            : videoRes.status === 'unconfigured'
-              ? 'unconfigured'
-              : 'error';
-
-        const plan: OrchestrationPlan = {
-          intent:
-            videoIntent.intent === 'generate_video'
-              ? 'Video Generation'
-              : 'Video Capability Check',
-          complexity: 'direct',
-          summary: videoRes.rationale,
-          steps: [step],
-          videoJobId: videoRes.videoJob?.id ?? null,
-          actionLinks: videoRes.actionLinks,
-        };
-        req.onPlan?.(plan);
-        req.onTextDelta?.(videoRes.responseText);
-
-        return {
-          content: videoRes.responseText,
-          plan,
-          outputs: [
-            {
-              stepId,
-              role: step.role,
-              providerId: videoRes.executedProviderId,
-              modelId: videoRes.executedModelId,
-              modelName: videoRes.executedModelName,
-              content: videoRes.responseText,
-              status: outputStatus,
-              latencyMs: videoRes.latencyMs,
-              inputTokensEst: videoRes.inputTokensEst,
-              outputTokensEst: videoRes.outputTokensEst,
-            },
-          ],
-          videoJob: videoRes.videoJob ?? null,
-        };
-      }
-    }
-  }
-
   req.onStatus?.(
     attachments.length > 0
       ? `Analyzing ${attachments.length} attached file${attachments.length === 1 ? '' : 's'} & planning…`
@@ -806,61 +911,28 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   );
 
   // Fast path: Auto mode with attachments goes directly to Gemini Helium for minimal latency & native multimodal understanding
+  // Use Gemini directly only for native binary multimodal analysis. Text planning
+  // otherwise prefers a connected zero-cost router, then other explicitly approved providers.
+
   const rawPlan =
-    geminiReady && req.mode === 'auto' && attachments.length > 0
+    geminiReady && req.mode === 'auto' && attachments.length > 0 && hasNativeBinaryMedia
       ? {
           intent: 'Multimodal File Analysis',
           complexity: 'direct' as const,
-          summary: `Routed directly to Gemini Helium to analyze ${attachments.length} attached file${attachments.length === 1 ? '' : 's'}.`,
+          summary: `Routed to Gemini Helium for native multimodal analysis of ${attachments.length} attached file${attachments.length === 1 ? '' : 's'}.`,
           subtasks: [
             {
-              role: attachments.some((a) => a.fileKind === 'code')
-                ? 'Code & Technical Analyst'
-                : attachments.some((a) => a.fileKind === 'spreadsheet')
-                  ? 'Spreadsheet Data Analyst'
-                  : attachments.some((a) => a.fileKind === 'audio')
-                    ? 'Audio Transcript Analyst'
-                    : attachments.some((a) => a.fileKind === 'image')
-                      ? 'Vision Analyst'
-                      : 'Document Analyst',
-              categoryId: (attachments.some((a) => a.fileKind === 'code')
-                ? 'coding'
-                : attachments.some((a) => a.fileKind === 'spreadsheet')
-                  ? 'data'
-                  : attachments.some((a) => a.fileKind === 'audio')
-                    ? 'audio'
-                    : attachments.some((a) => a.fileKind === 'image')
-                      ? 'image'
-                      : attachments.some((a) => a.fileKind === 'video')
-                        ? 'video'
-                        : 'documents') as CategoryId,
+              role: attachments.some((a) => a.fileKind === 'code') ? 'Code & Technical Analyst' : attachments.some((a) => a.fileKind === 'spreadsheet') ? 'Spreadsheet Data Analyst' : attachments.some((a) => a.fileKind === 'image') ? 'Vision Analyst' : 'Document Analyst',
+              categoryId: (attachments.some((a) => a.fileKind === 'code') ? 'coding' : attachments.some((a) => a.fileKind === 'spreadsheet') ? 'data' : attachments.some((a) => a.fileKind === 'image') ? 'image' : attachments.some((a) => a.fileKind === 'video') ? 'video' : 'documents') as CategoryId,
               recommendedCatalogId: 'gemini-helium',
               task: req.prompt,
-              rationale: hasNativeBinaryMedia
-                ? 'Selected Gemini Helium for native multimodal image/PDF/video understanding.'
-                : 'Selected Gemini Helium for accurate synthesis over extracted file contents.',
+              rationale: 'Selected Gemini for native image, PDF, or video understanding.',
             },
           ],
         }
-      : geminiReady
-        ? await createOrchestrationPlan(req.prompt, req.mode, connectedIds, attachments)
-        : {
-            intent: 'Direct Request',
-            complexity: 'direct' as const,
-            summary: 'Routed to your connected third-party provider.',
-            subtasks: [
-              {
-                role: 'Primary Assistant',
-                categoryId: 'general' as CategoryId,
-                recommendedCatalogId:
-                  AI_MODELS.find((m) => m.apiProviderId && connectedIds.includes(m.apiProviderId))?.id ||
-                  'gemini-helium',
-                task: req.prompt,
-                rationale: 'Routed to an active connected provider.',
-              },
-            ],
-          };
-
+      : plannerTarget
+        ? await createOrchestrationPlan(req.prompt, req.mode, connectedIds, attachments, plannerTarget, req.confirmProviderUsage === true)
+        : (() => { throw new Error('No approved automatic text model is available. Connect OpenRouter Free, or confirm a limited-free provider in this turn. You can also choose a connected model in Manual mode.'); })();
   const singleStepStream = rawPlan.subtasks.length === 1;
 
   // Prepare attachment payload once
@@ -896,6 +968,7 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
           decryptedKeys,
           geminiReady,
           hasNativeBinaryMedia && singleStepStream,
+          req.confirmProviderUsage === true,
         );
 
         const prep = target.providerId === 'gemini' ? prepGemini : prepText;
@@ -1014,15 +1087,16 @@ export async function runOrchestration(req: OrchestrateRequest): Promise<Orchest
   let finalContent = completedOutputs[0].content;
 
   // Synthesize when 2+ specialist subtasks ran and Gemini is available
-  if (completedOutputs.length > 1 && geminiReady && !req.signal?.aborted) {
+  if (completedOutputs.length > 1 && plannerTarget && !req.signal?.aborted) {
     req.onStatus?.('Synthesizing specialist outputs…');
-    const synthesisAdapter = getProviderAdapter('gemini');
+    const synthesisAdapter = getProviderAdapter(plannerTarget.providerId);
     const specialistBundle = completedOutputs
       .map((o) => `### Specialist: ${o.role} (Executed by: ${o.modelName})\n${o.content}`)
       .join('\n\n---\n\n');
 
     const synthesis = await synthesisAdapter.generate({
-      modelId: 'gemini-helium',
+      modelId: plannerTarget.modelId,
+      apiKey: plannerTarget.apiKey,
       systemInstruction:
         'You are the Central AI Brain of ALL AI. Combine the specialist contributions into one cohesive, executive-quality Markdown response. Eliminate repetition, resolve conflicts clearly, and organize the deliverable logically. Do not invent fake metrics or claim unconfigured tools executed.',
       prompt: `User request: ${req.prompt}\n\nSpecialist outputs:\n\n${specialistBundle}`,

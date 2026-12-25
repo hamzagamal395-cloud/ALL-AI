@@ -3,11 +3,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { VideoJobStatus } from '../../types/video.ts';
-import { isSafeRemoteVideoUrl } from './storage.ts';
+import {
+  ensureVideoStorageDirectory,
+  isSafeRemoteVideoUrlResolved,
+  readResponseBufferLimited,
+} from './storage.ts';
 
 const execFileAsync = promisify(execFile);
 
-const STORAGE_DIR = path.resolve('/tmp', 'all-ai-videos');
+const STORAGE_DIR = path.resolve(
+  process.env['VIDEO_STORAGE_DIR']?.trim() || path.resolve('/tmp', 'all-ai-videos'),
+);
 const FFMPEG_BIN = '/usr/bin/ffmpeg';
 const MAX_SINGLE_CLIP_BYTES = 50 * 1024 * 1024; // 50 MB per clip
 const MAX_STITCHED_BYTES = 100 * 1024 * 1024; // 100 MB combined cap
@@ -26,6 +32,12 @@ export interface StitchClipState {
 export interface StitchJobEnvelope {
   v: 1;
   clips: StitchClipState[];
+}
+
+export function areAllStitchClipsTerminal(clips: readonly Pick<StitchClipState, 'status'>[]): boolean {
+  return clips.length > 0 && clips.every((clip) =>
+    clip.status === 'succeeded' || clip.status === 'failed' || clip.status === 'canceled',
+  );
 }
 
 export function encodeStitchEnvelope(clips: StitchClipState[]): string {
@@ -80,7 +92,7 @@ async function downloadSafeClip(urlStr: string, targetPath: string): Promise<voi
 
   // Manually follow up to 3 HTTPS redirects, validating every hop to block private/loopback targets
   for (let hop = 0; hop <= 3; hop++) {
-    if (!isSafeRemoteVideoUrl(currentUrl)) {
+    if (!(await isSafeRemoteVideoUrlResolved(currentUrl))) {
       throw new Error('Blocked unsafe remote video URL during clip download.');
     }
     res = await fetch(currentUrl, {
@@ -113,20 +125,13 @@ async function downloadSafeClip(urlStr: string, targetPath: string): Promise<voi
     throw new Error(`Unexpected clip content type: ${contentType}`);
   }
 
-  const contentLen = Number(res.headers.get('content-length') || 0);
-  if (contentLen > MAX_SINGLE_CLIP_BYTES) {
-    throw new Error('Clip segment exceeds the 50 MB download cap.');
-  }
+  const buf = await readResponseBufferLimited(
+    res,
+    MAX_SINGLE_CLIP_BYTES,
+    'Downloaded clip segment',
+  );
 
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.byteLength === 0) {
-    throw new Error('Downloaded clip segment was empty.');
-  }
-  if (buf.byteLength > MAX_SINGLE_CLIP_BYTES) {
-    throw new Error('Clip segment exceeds the 50 MB download cap.');
-  }
-
-  await fs.writeFile(targetPath, buf);
+  await fs.writeFile(targetPath, buf, { mode: 0o600 });
 }
 
 /**
@@ -141,7 +146,7 @@ export async function concatLocalMp4Files(
     throw new Error('At least 2 clips are required to stitch a continuous video.');
   }
 
-  await fs.mkdir(STORAGE_DIR, { recursive: true });
+  await ensureVideoStorageDirectory();
   const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, '');
   if (!safeId) {
     throw new Error('Invalid job ID for video stitching.');
@@ -164,7 +169,7 @@ export async function concatLocalMp4Files(
     .join('\n');
 
   try {
-    await fs.writeFile(listPath, `${listContent}\n`, 'utf8');
+    await fs.writeFile(listPath, `${listContent}\n`, { encoding: 'utf8', mode: 0o600 });
 
     // Attempt fast lossless stream copy first
     try {
@@ -219,6 +224,7 @@ export async function concatLocalMp4Files(
     }
 
     const stat = await fs.stat(outPath);
+    await fs.chmod(outPath, 0o600);
     if (stat.size === 0 || stat.size > MAX_STITCHED_BYTES) {
       await fs.unlink(outPath).catch(() => {});
       throw new Error('Stitched output video was empty or exceeded the 100 MB limit.');
@@ -238,7 +244,7 @@ export async function downloadAndStitchClips(
   jobId: string,
   clipUrls: string[],
 ): Promise<{ filename: string; byteLength: number }> {
-  await fs.mkdir(STORAGE_DIR, { recursive: true });
+  await ensureVideoStorageDirectory();
   const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, '');
   if (!safeId) {
     throw new Error('Invalid job ID for video stitching.');

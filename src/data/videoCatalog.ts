@@ -19,104 +19,136 @@ export const VIDEO_STYLES = [
 
 export const VIDEO_MODELS: VideoModelSpec[] = [
   {
-    id: 'siliconflow-wan-2.2-t2v',
-    name: 'Wan 2.2 T2V (A14B)',
-    vendor: 'Alibaba via SiliconFlow',
+    id: 'siliconflow-minimax-h3-t2v',
+    name: 'MiniMax-H3 (Text-to-Video)',
+    vendor: 'MiniMax via SiliconFlow',
     providerId: 'siliconflow',
-    apiModelId: 'Wan-AI/Wan2.2-T2V-A14B',
+    apiModelId: 'MiniMaxAI/MiniMax-H3',
     pricingTier: 'free_credits',
     pricingNote:
-      'SiliconFlow promotional signup credits may cover initial clips; flat-fee pay-as-you-go afterward (~$0.29 per 5s clip).',
+      'SiliconFlow lists MiniMax-H3 at $0.08 per generated second. New accounts may receive a small starter credit; all further use is pay-as-you-go.',
     pricingEstimate: {
-      type: 'per_clip',
-      byResolution: { '480p': 0.29, '720p': 0.29 },
-      unitLabel: '$0.29 / 5s clip',
-      note: 'Flat per-clip billing from SiliconFlow (Wan 2.2 A14B). Multi-clip stitched videos bill per generated 5s segment.',
+      type: 'per_second',
+      byResolution: { '480p': 0.08, '768p': 0.08 },
+      unitLabel: '$0.08 / generated second',
+      note: 'SiliconFlow model listing price: $0.08 per second. The provider bills by the requested duration; check the live account price before large jobs.',
     },
     description:
-      'Mixture-of-Experts open-weight text-to-video model delivering strong prompt adherence and natural motion dynamics.',
+      'Native-audio video generation model supporting text-to-video and first/last-frame conditioning, with clips from 5 to 15 seconds.',
     supportedModes: ['text_to_video'],
     aspectRatios: ['16:9', '9:16', '1:1'],
-    nativeDurationsSec: [5],
-    durationsSec: [5, 10, 15, 20],
-    maxNativeDurationSec: 5,
-    fps: 16,
+    nativeDurationsSec: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    durationsSec: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    maxNativeDurationSec: 15,
+    fps: 24,
     supportsMultiClipStitch: true,
-    stitchClipDurationSec: 5,
     durationNote:
-      'SiliconFlow caps single Wan 2.2 API clips at 5s natively. Durations of 10s–20s generate multiple 5s scene segments and stitch them into one continuous MP4 with ffmpeg.',
-    resolutions: ['480p', '720p'],
+      'MiniMax-H3 supports native 5–15 second clips. Long Video Maker generates each scene as a separate native clip and stitches them into one MP4.',
+    resolutions: ['480p', '768p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
     supportsAsyncPolling: true,
-    directUrl: 'https://cloud.siliconflow.com/',
+    directUrl: 'https://www.siliconflow.com/models/minimax-h3',
     openSource: true,
   },
   {
-    id: 'siliconflow-wan-2.2-i2v',
-    name: 'Wan 2.2 I2V (A14B)',
-    vendor: 'Alibaba via SiliconFlow',
+    id: 'siliconflow-minimax-h3-i2v',
+    name: 'MiniMax-H3 (First-Frame-to-Video)',
+    vendor: 'MiniMax via SiliconFlow',
     providerId: 'siliconflow',
-    apiModelId: 'Wan-AI/Wan2.2-I2V-A14B',
+    apiModelId: 'MiniMaxAI/MiniMax-H3',
     pricingTier: 'free_credits',
     pricingNote:
-      'SiliconFlow promotional signup credits may cover initial clips; flat-fee pay-as-you-go afterward (~$0.29 per 5s clip).',
+      'SiliconFlow lists MiniMax-H3 at $0.08 per generated second. New accounts may receive a small starter credit; all further use is pay-as-you-go.',
     pricingEstimate: {
-      type: 'per_clip',
-      byResolution: { '480p': 0.29, '720p': 0.29 },
-      unitLabel: '$0.29 / 5s clip',
-      note: 'Flat per-clip billing from SiliconFlow (Wan 2.2 I2V A14B).',
+      type: 'per_second',
+      byResolution: { '480p': 0.08, '768p': 0.08 },
+      unitLabel: '$0.08 / generated second',
+      note: 'SiliconFlow model listing price: $0.08 per second. The provider bills by the requested duration; check the live account price before large jobs.',
     },
     description:
-      'Open-weight image-to-video model animating reference frames with smooth subject and camera motion.',
+      'Animate a supplied reference image as the opening frame, with native video and audio generation.',
     supportedModes: ['image_to_video'],
     aspectRatios: ['16:9', '9:16', '1:1'],
-    nativeDurationsSec: [5],
-    durationsSec: [5],
-    maxNativeDurationSec: 5,
-    fps: 16,
+    nativeDurationsSec: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    durationsSec: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    maxNativeDurationSec: 15,
+    fps: 24,
     supportsMultiClipStitch: false,
     durationNote:
-      'Native single-clip cap is 5s on SiliconFlow serverless I2V. Multi-clip blind stitching is disabled for single-image animation so clips do not repeat the opening frame.',
-    resolutions: ['480p', '720p'],
+      'MiniMax-H3 supports first-frame-to-video generation natively for 5–15 seconds. Blindly stitching image-conditioned clips is disabled to avoid repeating the same opening frame.',
+    resolutions: ['480p', '768p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
     supportsAsyncPolling: true,
-    directUrl: 'https://cloud.siliconflow.com/',
+    directUrl: 'https://www.siliconflow.com/models/minimax-h3',
     openSource: true,
   },
   {
     id: 'replicate-wan-2.2-fast',
-    name: 'Wan 2.2 Fast',
+    name: 'Wan 2.2 Fast (Text-to-Video)',
     vendor: 'Alibaba via Replicate',
     providerId: 'replicate',
     apiModelId: 'wan-video/wan-2.2-t2v-fast',
     pricingTier: 'limited_free_tier',
     pricingNote:
-      'Replicate trial sandbox has strict caps; API calls bill per second of output (~$0.05/s at 480p, ~$0.09/s at 720p).',
+      'Replicate may offer limited trial credits. Current base pricing is $0.05 per 480p output or $0.10 per 720p output; stitched videos submit and pay for multiple clips.',
     pricingEstimate: {
-      type: 'per_second',
-      byResolution: { '480p': 0.05, '720p': 0.09 },
-      unitLabel: '~$0.05–$0.09 / sec',
-      note: 'Estimated from Replicate Wan 2.2 Fast per-second pricing at 16fps; actual charges depend on GPU runtime.',
+      type: 'per_clip',
+      byResolution: { '480p': 0.05, '720p': 0.10 },
+      unitLabel: '$0.05 / 480p clip · $0.10 / 720p clip',
+      note: 'Replicate lists fixed per-output pricing for the base variant. Multi-clip stitched videos incur one output charge per submitted clip; interpolation is disabled.',
     },
     description:
-      'Accelerated open-source text-to-video endpoint on Replicate with adjustable frame count and async prediction polling.',
+      'Accelerated open-source text-to-video model with asynchronous prediction polling.',
     supportedModes: ['text_to_video'],
     aspectRatios: ['16:9', '9:16'],
-    nativeDurationsSec: [3, 4, 5, 6, 8],
-    durationsSec: [3, 4, 5, 6, 8, 10, 15],
-    maxNativeDurationSec: 8,
+    nativeDurationsSec: [5, 6, 7],
+    durationsSec: [5, 6, 7, 10, 15],
+    maxNativeDurationSec: 7,
     fps: 16,
     supportsMultiClipStitch: true,
     stitchClipDurationSec: 5,
     durationNote:
-      'Supports 3s–8s natively via num_frames (81 frames @ 16fps ≈ 5s optimal; up to 129 frames ≈ 8s). 10s and 15s stitch 5s clips seamlessly via ffmpeg.',
+      'The current Replicate schema accepts 81–121 frames (about 5–7.5s at 16fps). Longer 10s and 15s outputs are assembled from separate 5s jobs.',
     resolutions: ['480p', '720p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
     supportsAsyncPolling: true,
     directUrl: 'https://replicate.com/wan-video/wan-2.2-t2v-fast',
+    openSource: true,
+  },
+  {
+    id: 'replicate-wan-2.2-i2v-fast',
+    name: 'Wan 2.2 Fast (Image-to-Video)',
+    vendor: 'Alibaba via Replicate',
+    providerId: 'replicate',
+    apiModelId: 'wan-video/wan-2.2-i2v-fast',
+    pricingTier: 'limited_free_tier',
+    pricingNote:
+      'Replicate may offer limited trial credits. Current base pricing is $0.05 per 480p output or $0.11 per 720p output; interpolation is disabled.',
+    pricingEstimate: {
+      type: 'per_clip',
+      byResolution: { '480p': 0.05, '720p': 0.11 },
+      unitLabel: '$0.05 / 480p clip · $0.11 / 720p clip',
+      note: 'Replicate lists fixed per-output pricing for the base image-to-video variant. Interpolation is disabled, and this model does not stitch clips.',
+    },
+    description:
+      'Image-conditioned Wan 2.2 video generation for animating a still reference frame.',
+    supportedModes: ['image_to_video'],
+    aspectRatios: ['16:9', '9:16'],
+    nativeDurationsSec: [5, 6, 7],
+    durationsSec: [5, 6, 7],
+    maxNativeDurationSec: 7,
+    fps: 16,
+    supportsMultiClipStitch: false,
+    durationNote:
+      'The current Replicate I2V schema requires 81–121 frames (about 5–7.5s at 16fps). Long clips are not blindly stitched so the opening image is not repeated.',
+    resolutions: ['480p', '720p'],
+    requiresApiKey: true,
+    requiresPaidApproval: false,
+    supportsAsyncPolling: true,
+    directUrl: 'https://replicate.com/wan-video/wan-2.2-i2v-fast',
     openSource: true,
   },
   {
@@ -168,16 +200,18 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
       note: 'Estimated Hugging Face Inference Provider compute charge; actual billing depends on the routed backend.',
     },
     description:
-      'Unified 5B text/image-to-video open model routed via Hugging Face Inference Providers.',
-    supportedModes: ['text_to_video', 'image_to_video'],
+      'Unified 5B text-to-video model routed through the Hugging Face Inference Providers text-to-video endpoint.',
+    // The current HF Router adapter implements the documented text-to-video task only.
+    // Keep Image-to-Video hidden until an image-input request is verified end to end.
+    supportedModes: ['text_to_video'],
     aspectRatios: ['16:9', '9:16', '1:1'],
-    nativeDurationsSec: [3, 5, 7],
-    durationsSec: [3, 5, 7],
-    maxNativeDurationSec: 7,
-    fps: 16,
+    nativeDurationsSec: [3, 4, 5],
+    durationsSec: [3, 4, 5],
+    maxNativeDurationSec: 5,
+    fps: 24,
     supportsMultiClipStitch: false,
     durationNote:
-      'Synchronous HF serverless response caps frame counts around 121 frames @ 16fps (~7.5s max) to avoid gateway timeouts.',
+      'The Wan2.2-TI2V-5B model card specifies 24fps. The current Inference Providers text-to-video adapter caps requests at 121 frames (about 5 seconds at 24fps).',
     resolutions: ['720p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
@@ -186,23 +220,101 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
     openSource: true,
   },
   {
-    id: 'fal-ltx-video',
-    name: 'LTX-Video (fal.ai)',
+    id: 'fal-ltx-2.5-t2v-fast',
+    name: 'LTX-2.5 Fast (Text-to-Video)',
     vendor: 'Lightricks via fal.ai',
     providerId: 'fal',
-    apiModelId: 'fal-ai/ltx-video',
+    apiModelId: 'lightricks/ltx-2.5/text-to-video/fast',
     pricingTier: 'paid_only',
     pricingNote:
-      'Pay-as-you-go billing on fal.ai (~$0.06/s at 480p, ~$0.08/s at 720p). No automatic free tier.',
+      'Pay-as-you-go video generation: $0.09/s at 720p, $0.13/s at 1080p, $0.19/s at 1440p, and $0.30/s at 2160p (4K). Native synchronized audio is included.',
     pricingEstimate: {
       type: 'per_second',
-      byResolution: { '480p': 0.06, '720p': 0.08 },
-      unitLabel: '~$0.06–$0.08 / sec',
-      note: 'Estimated per-second output billing on fal.ai queue endpoints.',
+      byResolution: { '720p': 0.09, '1080p': 0.13, '1440p': 0.19, '2160p': 0.30 },
+      unitLabel: '$0.09–$0.30/s depending on resolution',
+      note: 'Official fal.ai LTX-2.5 Fast output-video rates: $0.09/s at 720p, $0.13/s at 1080p, $0.19/s at 1440p, and $0.30/s at 2160p. A 10-second clip is estimated at $0.90, $1.30, $1.90, or $3.00 respectively, before taxes or account-specific terms.',
     },
     description:
-      'Low-latency hosted LTX-Video endpoint with async queue polling and extended num_frames control up to 20s.',
-    supportedModes: ['text_to_video', 'image_to_video'],
+      'Current speed-optimized LTX-2.5 audio-video model with synchronized audio, native multishot prompting and asynchronous queue rendering.',
+    supportedModes: ['text_to_video'],
+    aspectRatios: ['16:9', '9:16'],
+    nativeDurationsSec: [6, 8, 10, 12, 14, 16, 18, 20],
+    durationsSec: [6, 8, 10, 12, 14, 16, 18, 20],
+    durationsByResolution: {
+      '720p': [6, 8, 10, 12, 14, 16, 18, 20],
+      '1080p': [6, 8, 10, 12, 14, 16, 18, 20],
+      '1440p': [6, 8, 10],
+      '2160p': [6, 8, 10],
+    },
+    maxNativeDurationSec: 20,
+    fps: 25,
+    supportsMultiClipStitch: false,
+    durationNote:
+      'LTX-2.5 Fast accepts 6–20 seconds in two-second steps at 720p/1080p. At 1440p and 2160p (4K), the maximum duration is 10 seconds. ALL AI requests 25fps.',
+    resolutions: ['720p', '1080p', '1440p', '2160p'],
+    requiresApiKey: true,
+    requiresPaidApproval: false,
+    supportsAsyncPolling: true,
+    directUrl: 'https://fal.ai/models/lightricks/ltx-2.5/text-to-video/fast/api',
+    openSource: false,
+  },
+  {
+    id: 'fal-ltx-2.5-i2v-fast',
+    name: 'LTX-2.5 Fast (Image-to-Video)',
+    vendor: 'Lightricks via fal.ai',
+    providerId: 'fal',
+    apiModelId: 'lightricks/ltx-2.5/image-to-video/fast',
+    pricingTier: 'paid_only',
+    pricingNote:
+      'Pay-as-you-go video generation: $0.09/s at 720p, $0.13/s at 1080p, $0.19/s at 1440p, and $0.30/s at 2160p (4K). Native synchronized audio is included.',
+    pricingEstimate: {
+      type: 'per_second',
+      byResolution: { '720p': 0.09, '1080p': 0.13, '1440p': 0.19, '2160p': 0.30 },
+      unitLabel: '$0.09–$0.30/s depending on resolution',
+      note: 'Official fal.ai LTX-2.5 Fast output-video rates. A 10-second clip is estimated at $0.90, $1.30, $1.90, or $3.00 at 720p, 1080p, 1440p, and 2160p respectively.',
+    },
+    description:
+      'Animate a reference image with the speed-optimized LTX-2.5 model and generate synchronized native audio.',
+    supportedModes: ['image_to_video'],
+    aspectRatios: ['16:9', '9:16'],
+    nativeDurationsSec: [6, 8, 10, 12, 14, 16, 18, 20],
+    durationsSec: [6, 8, 10, 12, 14, 16, 18, 20],
+    durationsByResolution: {
+      '720p': [6, 8, 10, 12, 14, 16, 18, 20],
+      '1080p': [6, 8, 10, 12, 14, 16, 18, 20],
+      '1440p': [6, 8, 10],
+      '2160p': [6, 8, 10],
+    },
+    maxNativeDurationSec: 20,
+    fps: 25,
+    supportsMultiClipStitch: false,
+    durationNote:
+      'LTX-2.5 Fast accepts 6–20 seconds in two-second steps at 720p/1080p. At 1440p and 2160p (4K), the maximum duration is 10 seconds. ALL AI requests 25fps.',
+    resolutions: ['720p', '1080p', '1440p', '2160p'],
+    requiresApiKey: true,
+    requiresPaidApproval: false,
+    supportsAsyncPolling: true,
+    directUrl: 'https://fal.ai/models/lightricks/ltx-2.5/image-to-video/fast/api',
+    openSource: false,
+  },
+  {
+    id: 'fal-ltx-video',
+    name: 'LTX-2.3 22B (Text-to-Video)',
+    vendor: 'Lightricks via fal.ai',
+    providerId: 'fal',
+    apiModelId: 'fal-ai/ltx-2.3-22b/text-to-video',
+    pricingTier: 'paid_only',
+    pricingNote:
+      'Pay-as-you-go billing at $0.001605 per megapixel of generated video. A 121-frame 1280×720 example costs about $0.179.',
+    pricingEstimate: {
+      type: 'per_second',
+      byResolution: { '720p': 0.036 },
+      unitLabel: '~$0.036 / sec at 720p (estimate)',
+      note: 'Estimated from fal.ai $0.001605/megapixel pricing at 1280×720 and 24fps. Actual charge varies with output size, aspect ratio and frame count.',
+    },
+    description:
+      'Current LTX-2.3 22B hosted text-to-video endpoint with native audio generation and asynchronous queue polling.',
+    supportedModes: ['text_to_video'],
     aspectRatios: ['16:9', '9:16', '1:1'],
     nativeDurationsSec: [3, 5, 8, 10, 12, 15, 20],
     durationsSec: [3, 5, 8, 10, 12, 15, 20],
@@ -210,46 +322,79 @@ export const VIDEO_MODELS: VideoModelSpec[] = [
     fps: 24,
     supportsMultiClipStitch: false,
     durationNote:
-      'Supports up to 20s natively via frame_rate=24 and num_frames aligned to the 8k+1 grid. Longer durations consume higher VRAM and queue time.',
-    resolutions: ['480p', '720p'],
+      'LTX-2.3 accepts 9–481 frames at a configurable frame rate. ALL AI requests 24fps and supports up to 20 seconds.',
+    resolutions: ['720p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
     supportsAsyncPolling: true,
-    directUrl: 'https://fal.ai/models/fal-ai/ltx-video',
-    openSource: true,
+    directUrl: 'https://fal.ai/models/fal-ai/ltx-2.3-22b/text-to-video',
+    openSource: false,
+  },
+  {
+    id: 'fal-ltx-2.3-i2v',
+    name: 'LTX-2.3 22B (Image-to-Video)',
+    vendor: 'Lightricks via fal.ai',
+    providerId: 'fal',
+    apiModelId: 'fal-ai/ltx-2.3-22b/image-to-video',
+    pricingTier: 'paid_only',
+    pricingNote:
+      'Pay-as-you-go billing at $0.001605 per megapixel of generated video. A 121-frame 1280×720 example costs about $0.179.',
+    pricingEstimate: {
+      type: 'per_second',
+      byResolution: { '720p': 0.036 },
+      unitLabel: '~$0.036 / sec at 720p (estimate)',
+      note: 'Estimated from fal.ai $0.001605/megapixel pricing at 1280×720 and 24fps. Actual charge varies with output size, aspect ratio and frame count.',
+    },
+    description:
+      'Animate an uploaded still image with LTX-2.3 22B, with generated audio and asynchronous rendering.',
+    supportedModes: ['image_to_video'],
+    aspectRatios: ['16:9', '9:16', '1:1'],
+    nativeDurationsSec: [3, 5, 8, 10, 12, 15, 20],
+    durationsSec: [3, 5, 8, 10, 12, 15, 20],
+    maxNativeDurationSec: 20,
+    fps: 24,
+    supportsMultiClipStitch: false,
+    durationNote:
+      'LTX-2.3 accepts 9–481 frames at a configurable frame rate. ALL AI requests 24fps and supports up to 20 seconds.',
+    resolutions: ['720p'],
+    requiresApiKey: true,
+    requiresPaidApproval: false,
+    supportsAsyncPolling: true,
+    directUrl: 'https://fal.ai/models/fal-ai/ltx-2.3-22b/image-to-video',
+    openSource: false,
   },
   {
     id: 'fal-wan-v2v',
-    name: 'Wan Video-to-Video (fal.ai)',
-    vendor: 'Alibaba via fal.ai',
+    name: 'LTX-2.3 22B (Video-to-Video)',
+    vendor: 'Lightricks via fal.ai',
     providerId: 'fal',
-    apiModelId: 'fal-ai/wan/v2.2-a14b/video-to-video',
+    apiModelId: 'fal-ai/ltx-2.3-22b/video-to-video',
     pricingTier: 'paid_only',
     pricingNote:
-      'Pay-as-you-go billing on fal.ai (~$0.05/s at 480p, ~$0.10/s at 720p). Requires API key and prepaid balance.',
+      'Pay-as-you-go billing at $0.001605 per megapixel of generated video. A 121-frame 1280×720 example costs about $0.179.',
     pricingEstimate: {
       type: 'per_second',
-      byResolution: { '480p': 0.05, '720p': 0.1 },
-      unitLabel: '~$0.05–$0.10 / sec',
-      note: 'Estimated per-second billing for Wan 2.2 A14B video-to-video on fal.ai.',
+      byResolution: { '720p': 0.036 },
+      unitLabel: '~$0.036 / sec at 720p (estimate)',
+      note: 'Estimated from fal.ai $0.001605/megapixel pricing at 1280×720 and 24fps. Actual charge varies with output size, aspect ratio and frame count.',
     },
     description:
-      'Transform existing video clips with new styles, lighting, and guided motion prompts up to 15s natively.',
+      'Transform a source video using text with LTX-2.3 22B, preserving source structure while generating a new result.',
     supportedModes: ['video_to_video'],
     aspectRatios: ['16:9', '9:16', '1:1'],
-    nativeDurationsSec: [5, 8, 10, 15],
-    durationsSec: [5, 8, 10, 15],
-    maxNativeDurationSec: 15,
-    fps: 16,
+    nativeDurationsSec: [3, 5, 8, 10, 12, 15, 20],
+    durationsSec: [3, 5, 8, 10, 12, 15, 20],
+    maxNativeDurationSec: 20,
+    fps: 24,
     supportsMultiClipStitch: false,
     durationNote:
-      'Native Wan 2.2 V2V queue supports 5s–15s output clips depending on source video length and selected resolution.',
-    resolutions: ['480p', '720p'],
+      'LTX-2.3 supports 9–481 output frames. ALL AI requests 24fps and lets you select up to 20 seconds; source-video mode does not blindly stitch multiple requests.',
+    resolutions: ['720p'],
     requiresApiKey: true,
     requiresPaidApproval: false,
     supportsAsyncPolling: true,
-    directUrl: 'https://fal.ai/',
-    openSource: true,
+    directUrl: 'https://fal.ai/models/fal-ai/ltx-2.3-22b/video-to-video',
+    openSource: false,
   },
   {
     id: 'gemini-omni-1.2-flash',
@@ -331,6 +476,17 @@ export const PRICING_TIER_LABELS: Record<string, string> = {
 };
 
 /**
+ * Returns provider-supported durations for the selected output resolution.
+ * Most models have one duration set; some endpoints shorten clips at higher resolutions.
+ */
+export function getSupportedVideoDurations(
+  spec: VideoModelSpec,
+  resolution: VideoResolution,
+): number[] {
+  return spec.durationsByResolution?.[resolution] ?? spec.durationsSec;
+}
+
+/**
  * Splits a requested duration into either 1 native clip or N stitchable clips
  * using the model's exact supported capabilities (single source of truth).
  */
@@ -369,61 +525,35 @@ export function getClipPlan(
 /**
  * Calculates a transparent estimated USD cost before generation.
  */
-export function estimateVideoCost(
+export function estimateVideoCostForClipDurations(
   spec: VideoModelSpec,
-  durationSec: number,
+  clipDurations: number[],
   resolution: VideoResolution,
 ): VideoCostCalculation {
-  const plan = getClipPlan(spec, durationSec);
-  const effectiveDuration = plan.clipDurations.reduce((sum, d) => sum + d, 0);
+  const safeDurations = clipDurations.length > 0 ? clipDurations : [spec.nativeDurationsSec[0] ?? 5];
+  const effectiveDuration = safeDurations.reduce((sum, duration) => sum + duration, 0);
+  const clips = safeDurations.length;
+  const isStitched = clips > 1;
 
   if (spec.pricingEstimate.type === 'local_free') {
-    return {
-      usd: 0,
-      clips: plan.clips,
-      clipDurations: plan.clipDurations,
-      isStitched: plan.isStitched,
-      label: '$0.00 (local GPU)',
-      breakdown: 'Open-source weights run on your own hardware with no API charge.',
-    };
+    return { usd: 0, clips, clipDurations: safeDurations, isStitched, label: '$0.00 (local GPU)', breakdown: 'Open-source weights run on your own hardware with no API charge.' };
   }
 
   const fallbackRate = Object.values(spec.pricingEstimate.byResolution)[0];
   const rate = spec.pricingEstimate.byResolution[resolution] ?? fallbackRate;
   if (typeof rate !== 'number') {
-    return {
-      usd: null,
-      clips: plan.clips,
-      clipDurations: plan.clipDurations,
-      isStitched: plan.isStitched,
-      label: spec.pricingEstimate.unitLabel,
-      breakdown: spec.pricingEstimate.note,
-    };
+    return { usd: null, clips, clipDurations: safeDurations, isStitched, label: spec.pricingEstimate.unitLabel, breakdown: spec.pricingEstimate.note };
   }
 
   if (spec.pricingEstimate.type === 'per_clip') {
-    const total = Number((rate * plan.clips).toFixed(2));
-    return {
-      usd: total,
-      clips: plan.clips,
-      clipDurations: plan.clipDurations,
-      isStitched: plan.isStitched,
-      label: `Est. ~$${total.toFixed(2)}`,
-      breakdown: plan.isStitched
-        ? `${plan.clips} × ${plan.clipDurations[0]}s clips × $${rate.toFixed(2)}/clip`
-        : `1 × ${effectiveDuration}s clip × $${rate.toFixed(2)}/clip`,
-    };
+    const total = Number((rate * clips).toFixed(2));
+    return { usd: total, clips, clipDurations: safeDurations, isStitched, label: 'Est. ~$' + total.toFixed(2), breakdown: clips > 1 ? clips + ' × generated scene clips × $' + rate.toFixed(2) + '/clip' : '1 × ' + effectiveDuration + 's clip × $' + rate.toFixed(2) + '/clip' };
   }
 
   const total = Number((rate * effectiveDuration).toFixed(2));
-  return {
-    usd: total,
-    clips: plan.clips,
-    clipDurations: plan.clipDurations,
-    isStitched: plan.isStitched,
-    label: `Est. ~$${total.toFixed(2)}`,
-    breakdown: plan.isStitched
-      ? `${plan.clips} stitched clips (${effectiveDuration}s total) × $${rate.toFixed(rate < 0.05 ? 4 : 3)}/s at ${resolution}`
-      : `${effectiveDuration}s native × $${rate.toFixed(rate < 0.05 ? 4 : 3)}/s at ${resolution}`,
-  };
+  return { usd: total, clips, clipDurations: safeDurations, isStitched, label: 'Est. ~$' + total.toFixed(2), breakdown: effectiveDuration + ' generated seconds × $' + rate.toFixed(rate < 0.05 ? 4 : 3) + '/s at ' + resolution };
+}
+
+export function estimateVideoCost(spec: VideoModelSpec, durationSec: number, resolution: VideoResolution): VideoCostCalculation {
+  return estimateVideoCostForClipDurations(spec, getClipPlan(spec, durationSec).clipDurations, resolution);
 }

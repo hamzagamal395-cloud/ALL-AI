@@ -212,7 +212,7 @@ export function Settings({
             <div className="p-5 rounded-xl border border-violet-500/30 bg-violet-600/8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <div className="text-[14px] font-semibold text-[#14111D] dark:text-white">
-                  Sign in to connect extra free-tier AI providers
+                  Sign in to connect external AI providers
                 </div>
                 <p className="text-[13px] text-[#5B5470] dark:text-[#ABA4C2]">
                   Your personal provider keys are encrypted server-side in PostgreSQL and never
@@ -296,7 +296,9 @@ export function Settings({
                             setKeyDrafts((prev) => ({ ...prev, [provider.id]: e.target.value }))
                           }
                           placeholder={
-                            provider.keyHint
+                            provider.id === 'cloudflare'
+                              ? '32-character Account ID:API Token…'
+                              : provider.keyHint
                               ? 'Enter a new key to replace stored key…'
                               : `Paste ${provider.name} API key…`
                           }

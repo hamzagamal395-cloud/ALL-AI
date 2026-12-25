@@ -12,7 +12,7 @@ export type CategoryId =
   | 'documents'
   | 'data';
 
-export type PricingTier = 'completely_free' | 'limited_free_tier';
+export type PricingTier = 'completely_free' | 'limited_free_tier' | 'paid_only';
 
 export type AccessType = 'api_and_web' | 'web_only' | 'open_weights';
 
@@ -28,7 +28,10 @@ export type ProviderId =
   | 'together'
   | 'replicate'
   | 'fal'
-  | 'siliconflow';
+  | 'siliconflow'
+  | 'sambanova'
+  | 'nvidia'
+  | 'cloudflare';
 
 export type ThirdPartyProviderId = Exclude<ProviderId, 'gemini'>;
 
@@ -55,6 +58,8 @@ export interface AiModelEntry {
   description: string;
   capabilities: string[];
   pricing: PricingTier;
+  /** Explicitly approved for automatic execution without a per-turn spend prompt. */
+  autoRunAllowed?: boolean;
   freeTierLimits: string;
   accessType: AccessType;
   directUrl: string;

@@ -1,16 +1,7 @@
+import crypto from 'node:crypto';
 import type { VideoAspectRatio, VideoJobStatus, VideoResolution } from '../../types/video.ts';
 import type { VideoPollOutput, VideoProviderAdapter, VideoSubmitInput, VideoSubmitOutput } from './types.ts';
-
-function aspectToSiliconFlowSize(aspect: VideoAspectRatio, resolution: VideoResolution): string {
-  if (resolution === '480p') {
-    if (aspect === '9:16') return '480x832';
-    if (aspect === '1:1') return '640x640';
-    return '832x480';
-  }
-  if (aspect === '9:16') return '720x1280';
-  if (aspect === '1:1') return '960x960';
-  return '1280x720';
-}
+import { readResponseBufferLimited } from './storage.ts';
 
 const REPLICATE_LTX_FRAME_STEPS: Array<{ sec: number; frames: number }> = [
   { sec: 4, frames: 97 },
@@ -40,13 +31,23 @@ function alignFrames(durationSec: number, fps: number, step: number, min: number
   return Math.max(min, Math.min(max, aligned));
 }
 
-function assertAllowedHost(urlStr: string, allowedHosts: string[]): URL {
+function assertAllowedHost(
+  urlStr: string,
+  allowedHosts: string[],
+  allowSubdomains = false,
+): URL {
   const parsed = new URL(urlStr);
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Upstream provider URL must use HTTPS.');
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+    throw new Error('Upstream provider URL must use HTTPS on the default port without embedded credentials.');
   }
-  const hostname = parsed.hostname.toLowerCase();
-  if (!allowedHosts.some((h) => hostname === h || hostname.endsWith(`.${h}`))) {
+
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  const allowed = allowedHosts.some((rawHost) => {
+    const host = rawHost.toLowerCase();
+    return hostname === host || (allowSubdomains && hostname.endsWith(`.${host}`));
+  });
+
+  if (!allowed) {
     throw new Error(`Blocked unexpected upstream host: ${hostname}`);
   }
   return parsed;
@@ -69,7 +70,7 @@ async function readErrorBody(res: Response): Promise<string> {
   }
 }
 
-// 1. SiliconFlow Adapter (async submit + poll for Wan 2.2 T2V / I2V)
+// 1. SiliconFlow Adapter (async submit + poll for MiniMax-H3)
 export const siliconFlowVideoAdapter: VideoProviderAdapter = {
   id: 'siliconflow',
 
@@ -77,10 +78,12 @@ export const siliconFlowVideoAdapter: VideoProviderAdapter = {
     const body: Record<string, unknown> = {
       model: input.apiModelId,
       prompt: input.prompt,
-      image_size: aspectToSiliconFlowSize(input.aspectRatio, input.resolution),
+      duration: input.durationSec,
+      resolution: input.resolution,
+      ratio: input.aspectRatio,
     };
     if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
-      body['image'] = input.referenceImageDataUrl;
+      body['images'] = [{ url: input.referenceImageDataUrl, role: 'first_frame' }];
     }
 
     const res = await fetch('https://api.siliconflow.com/v1/video/submit', {
@@ -90,6 +93,7 @@ export const siliconFlowVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${input.apiKey}`,
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
 
@@ -125,6 +129,7 @@ export const siliconFlowVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({ requestId: externalJobId }),
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -176,7 +181,7 @@ export const replicateVideoAdapter: VideoProviderAdapter = {
     } else {
       modelInput['resolution'] = input.resolution;
       modelInput['frames_per_second'] = 16;
-      modelInput['num_frames'] = alignFrames(input.durationSec, 16, 4, 49, 129);
+      modelInput['num_frames'] = alignFrames(input.durationSec, 16, 4, 81, 121);
       if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
         modelInput['image'] = input.referenceImageDataUrl;
       }
@@ -192,6 +197,7 @@ export const replicateVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${input.apiKey}`,
       },
       body: JSON.stringify({ input: modelInput }),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
 
@@ -238,6 +244,7 @@ export const replicateVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${apiKey}`,
         Accept: 'application/json',
       },
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -275,29 +282,170 @@ function mapReplicateStatus(s?: string): VideoJobStatus {
   return 'queued';
 }
 
+// Upload a reference image to fal CDN before invoking LTX-2.3 or LTX-2.5 I2V.
+// fal documents CDN URLs as the universal file-input format. The input file receives
+// a one-hour lifecycle so the public CDN URL does not persist indefinitely.
+async function uploadFalReferenceImage(dataUrl: string, apiKey: string): Promise<string> {
+  const separatorIndex = dataUrl.indexOf(',');
+  const header = separatorIndex >= 0 ? dataUrl.slice(0, separatorIndex) : '';
+  const mimeType = header.startsWith('data:') ? header.slice(5, header.indexOf(';')) : '';
+  const encoding = header.includes(';') ? header.slice(header.indexOf(';') + 1) : '';
+  const base64 = separatorIndex >= 0 ? dataUrl.slice(separatorIndex + 1) : '';
+
+  if (
+    !['image/png', 'image/jpeg', 'image/webp'].includes(mimeType) ||
+    encoding !== 'base64' ||
+    !base64 ||
+    !/^[A-Za-z0-9+/=]+$/.test(base64)
+  ) {
+    throw new Error('Fal LTX-2.3 requires a valid PNG, JPEG, or WEBP base64 reference image.');
+  }
+
+  const imageBuffer = Buffer.from(base64, 'base64');
+  if (imageBuffer.length === 0 || imageBuffer.length > 5 * 1024 * 1024) {
+    throw new Error('Fal reference images must be non-empty and no larger than 5 MB.');
+  }
+
+  // Validate the actual file signature before sending user content to Fal's public CDN.
+  const hasValidSignature =
+    mimeType === 'image/png'
+      ? imageBuffer.length >= 8 &&
+        imageBuffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      : mimeType === 'image/jpeg'
+        ? imageBuffer.length >= 3 &&
+          imageBuffer[0] === 0xff &&
+          imageBuffer[1] === 0xd8 &&
+          imageBuffer[2] === 0xff
+        : imageBuffer.length >= 12 &&
+          imageBuffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          imageBuffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  if (!hasValidSignature) {
+    throw new Error(`Fal reference image bytes do not match the declared ${mimeType} format.`);
+  }
+
+  // Initiate through fal's REST endpoint (same flow used by the official JS SDK).
+  const initResponse = await fetch(
+    'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Key ${apiKey}`,
+        'Content-Type': 'application/json',
+        // Uploaded reference images are public to the model runner but expire after one hour.
+        'X-Fal-Object-Lifecycle-Preference': JSON.stringify({
+          expiration_duration_seconds: 3600,
+        }),
+      },
+      body: JSON.stringify({
+        content_type: mimeType,
+        file_name: `all-ai-reference-${crypto.randomUUID()}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice('image/'.length)}`,
+      }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+
+  if (!initResponse.ok) {
+    const detail = await readErrorBody(initResponse);
+    throw new Error(`Fal CDN upload could not be initialized: ${detail.slice(0, 220)}`);
+  }
+
+  const initData = (await initResponse.json()) as {
+    upload_url?: string;
+    file_url?: string;
+  };
+  if (!initData.upload_url || !initData.file_url) {
+    throw new Error('Fal CDN did not return both upload_url and file_url.');
+  }
+
+  // Only send the image bytes to fal's CDN upload host, never to an arbitrary URL.
+  const uploadUrl = assertAllowedHost(initData.upload_url, ['fal.media'], true);
+  const fileUrl = assertAllowedHost(initData.file_url, ['fal.media'], true);
+  const uploadResponse = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': mimeType },
+    body: imageBuffer,
+    redirect: 'error',
+    signal: AbortSignal.timeout(60_000),
+  });
+
+  if (!uploadResponse.ok) {
+    const detail = await readErrorBody(uploadResponse);
+    throw new Error(`Fal CDN image upload failed: ${detail.slice(0, 220)}`);
+  }
+
+  return fileUrl.toString();
+}
+
 // 3. fal.ai Queue Adapter (async submit + poll + result fetch)
+function falLtxVideoSize(aspectRatio: VideoAspectRatio): string {
+  if (aspectRatio === '9:16') return 'portrait_16_9';
+  if (aspectRatio === '1:1') return 'square';
+  return 'landscape_16_9';
+}
+
 export const falVideoAdapter: VideoProviderAdapter = {
   id: 'fal',
 
   async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
-    const isLtx = input.apiModelId.includes('ltx-video');
-    const body: Record<string, unknown> = {
-      prompt: input.prompt,
-      aspect_ratio: input.aspectRatio,
-      resolution: input.resolution,
-    };
-    if (isLtx) {
-      body['frame_rate'] = 24;
-      body['num_frames'] = alignFrames(input.durationSec, 24, 8, 73, 481);
+    const isLtx25Fast = input.apiModelId.startsWith('lightricks/ltx-2.5/');
+    const isLtx23 = input.apiModelId.startsWith('fal-ai/ltx-2.3-22b/');
+    const body: Record<string, unknown> = { prompt: input.prompt };
+
+    if (isLtx25Fast) {
+      // LTX-2.5 Fast uses duration/resolution/aspect_ratio enums, not the
+      // num_frames/video_size schema used by LTX-2.3.
+      const isImageEndpoint = input.apiModelId.includes('/image-to-video/');
+      if (isImageEndpoint !== (input.mode === 'image_to_video')) {
+        throw new Error('The selected LTX-2.5 endpoint does not match the requested video mode.');
+      }
+      if (input.mode === 'image_to_video') {
+        if (!input.referenceImageDataUrl) {
+          throw new Error('LTX-2.5 Image-to-Video requires a reference image.');
+        }
+        body['image_url'] = await uploadFalReferenceImage(
+          input.referenceImageDataUrl,
+          input.apiKey,
+        );
+      } else if (input.mode !== 'text_to_video') {
+        throw new Error('LTX-2.5 Fast currently supports text-to-video and image-to-video only in ALL AI.');
+      }
+
+      body['duration'] = input.durationSec;
+      body['resolution'] = input.resolution;
+      body['aspect_ratio'] = input.aspectRatio;
+      body['fps'] = 25;
+      if (input.cameraMotion) body['camera_motion'] = input.cameraMotion;
+      body['generate_audio'] = input.generateAudio ?? true;
+    } else if (isLtx23) {
+      // Retain the legacy LTX-2.3 V2V path for existing model selections/jobs.
+      body['num_frames'] = alignFrames(input.durationSec, 24, 1, 9, 481);
+      body['video_size'] = falLtxVideoSize(input.aspectRatio);
+      body['fps'] = 24;
+      body['generate_audio'] = true;
+      body['use_multiscale'] = true;
+
+      if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
+        body['image_url'] = await uploadFalReferenceImage(
+          input.referenceImageDataUrl,
+          input.apiKey,
+        );
+      }
+      if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
+        body['video_url'] = input.sourceVideoUrl;
+        body['match_video_length'] = false;
+        body['match_input_fps'] = false;
+      }
     } else {
+      // Retain the legacy Wan adapter payload for already submitted jobs / older deployments.
+      body['aspect_ratio'] = input.aspectRatio;
+      body['resolution'] = input.resolution;
       body['frames_per_second'] = 16;
-      body['num_frames'] = alignFrames(input.durationSec, 16, 4, 81, 241);
-    }
-    if (input.mode === 'image_to_video' && input.referenceImageDataUrl) {
-      body['image_url'] = input.referenceImageDataUrl;
-    }
-    if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
-      body['video_url'] = input.sourceVideoUrl;
+      body['num_frames'] = alignFrames(input.durationSec, 16, 4, 17, 161);
+      if (input.mode === 'video_to_video' && input.sourceVideoUrl) {
+        body['video_url'] = input.sourceVideoUrl;
+      }
     }
 
     const submitUrl = `https://queue.fal.run/${input.apiModelId}`;
@@ -308,8 +456,16 @@ export const falVideoAdapter: VideoProviderAdapter = {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Key ${input.apiKey}`,
+        // Disable fal's 90-day request-history payload storage. CDN media has its own
+        // independent expiry policy and is downloaded into our private storage on success.
+        'X-Fal-Store-IO': '0',
+        // Give the app up to seven days to archive the generated MP4 locally.
+        'X-Fal-Object-Lifecycle-Preference': JSON.stringify({
+          expiration_duration_seconds: 7 * 24 * 60 * 60,
+        }),
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
 
@@ -348,6 +504,7 @@ export const falVideoAdapter: VideoProviderAdapter = {
     const stRes = await fetch(statusUrl, {
       method: 'GET',
       headers: { Authorization: `Key ${apiKey}` },
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -365,6 +522,7 @@ export const falVideoAdapter: VideoProviderAdapter = {
       const outRes = await fetch(safeResponseUrl, {
         method: 'GET',
         headers: { Authorization: `Key ${apiKey}` },
+        redirect: 'error',
         signal: AbortSignal.timeout(15_000),
       });
       if (!outRes.ok) {
@@ -390,13 +548,19 @@ export const huggingFaceVideoAdapter: VideoProviderAdapter = {
   id: 'huggingface',
 
   async submit(input: VideoSubmitInput): Promise<VideoSubmitOutput> {
+    // The Hugging Face Inference Providers route wired here is the documented
+    // text-to-video endpoint. Do not silently pretend to support image/video input.
+    if (input.mode !== 'text_to_video') {
+      throw new Error('Hugging Face Router currently supports text-to-video only in ALL AI. Choose another provider for image-to-video or video editing.');
+    }
+
     const endpoint = `https://router.huggingface.co/hf-inference/models/${input.apiModelId}`;
     assertAllowedHost(endpoint, ['router.huggingface.co']);
 
     const payload: Record<string, unknown> = {
       inputs: input.prompt,
       parameters: {
-        num_frames: alignFrames(input.durationSec, 16, 4, 49, 121),
+        num_frames: alignFrames(input.durationSec, 24, 4, 49, 121),
       },
     };
 
@@ -407,7 +571,9 @@ export const huggingFaceVideoAdapter: VideoProviderAdapter = {
         Authorization: `Bearer ${input.apiKey}`,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(120_000),
+      // Hugging Face video generation can take several minutes under load.
+      redirect: 'error',
+      signal: AbortSignal.timeout(300_000),
     });
 
     if (!res.ok) {
@@ -423,13 +589,20 @@ export const huggingFaceVideoAdapter: VideoProviderAdapter = {
       throw new Error(`Hugging Face video request failed: ${detail.slice(0, 220)}`);
     }
 
-    const contentType = res.headers.get('content-type') || '';
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (contentType.includes('application/json')) {
       const errJson = (await res.json()) as { error?: string };
       throw new Error(errJson.error || 'Hugging Face did not return video bytes.');
     }
+    if (contentType && !contentType.includes('video/') && !contentType.includes('application/octet-stream')) {
+      throw new Error(`Hugging Face returned an unexpected video content type: ${contentType}.`);
+    }
 
-    const buffer = Buffer.from(await res.arrayBuffer());
+    const buffer = await readResponseBufferLimited(
+      res,
+      100 * 1024 * 1024,
+      'Hugging Face generated video',
+    );
     return {
       status: 'succeeded',
       externalJobId: null,

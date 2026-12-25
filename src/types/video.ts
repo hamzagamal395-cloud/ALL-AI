@@ -2,6 +2,17 @@ import type { ProviderId } from './ecosystem.ts';
 
 export type VideoMode = 'text_to_video' | 'image_to_video' | 'video_to_video' | 'extend';
 
+/** Camera movement options supported by the fal.ai LTX-2.5 Fast endpoints. */
+export type VideoCameraMotion =
+  | 'dolly_in'
+  | 'dolly_out'
+  | 'dolly_left'
+  | 'dolly_right'
+  | 'jib_up'
+  | 'jib_down'
+  | 'static'
+  | 'focus_shift';
+
 export type VideoPricingTier =
   | 'completely_free'
   | 'free_credits'
@@ -10,7 +21,7 @@ export type VideoPricingTier =
 
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
 
-export type VideoResolution = '480p' | '540p' | '720p' | '1080p';
+export type VideoResolution = '480p' | '540p' | '720p' | '768p' | '1080p' | '1440p' | '2160p';
 
 export type VideoJobStatus = 'queued' | 'processing' | 'succeeded' | 'failed' | 'canceled';
 
@@ -46,6 +57,8 @@ export interface VideoModelSpec {
   nativeDurationsSec: number[];
   /** All selectable durations in the UI (includes multi-clip stitched lengths when supported). */
   durationsSec: number[];
+  /** Optional resolution-specific duration constraints for providers with resolution-dependent limits. */
+  durationsByResolution?: Partial<Record<VideoResolution, number[]>>;
   maxNativeDurationSec: number;
   fps: number;
   supportsMultiClipStitch: boolean;

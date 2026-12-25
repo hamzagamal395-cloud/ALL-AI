@@ -101,9 +101,10 @@ export function Explorer({ providers, initialCategory = 'all', onSelectModel }: 
             aria-label="Filter by pricing tier"
             className="px-3.5 py-2.5 rounded-lg bg-[#FFFFFF] dark:bg-[#0E0C14] border border-[#DBD5E8] dark:border-[#241E33] text-[14px] text-[#14111D] dark:text-white focus:border-violet-500 focus:outline-none"
           >
-            <option value="all">All Free Tiers</option>
+            <option value="all">All Pricing Tiers</option>
             <option value="completely_free">Completely Free / Open</option>
             <option value="limited_free_tier">Limited Free Tier</option>
+            <option value="paid_only">Paid Only</option>
           </select>
 
           <select
@@ -208,7 +209,11 @@ export function Explorer({ providers, initialCategory = 'all', onSelectModel }: 
 
                 <div className="mt-4 pt-3 border-t border-[#F0EDF6] dark:border-[#1A1626] flex items-center justify-between gap-2 text-[12px]">
                   <span className="text-[#524B65] dark:text-[#C0B9D4]">
-                    {model.pricing === 'completely_free' ? 'Completely Free' : 'Limited Free Tier'}
+                    {model.pricing === 'completely_free'
+                      ? 'Completely Free'
+                      : model.pricing === 'paid_only'
+                        ? 'Paid Only'
+                        : 'Limited Free Tier'}
                   </span>
                   <span
                     className={

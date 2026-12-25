@@ -1,12 +1,17 @@
-import { VIDEO_MODELS, VIDEO_MODEL_MAP, estimateVideoCost, getClipPlan } from '../../data/videoCatalog.ts';
+import { VIDEO_MODELS, VIDEO_MODEL_MAP, estimateVideoCost, estimateVideoCostForClipDurations, getClipPlan } from '../../data/videoCatalog.ts';
 import { createVideoJobRow, updateVideoJobRow } from '../../db/videoJobs.ts';
-import type { ThirdPartyProviderId } from '../../types/ecosystem.ts';
+import type { ProviderId, ThirdPartyProviderId } from '../../types/ecosystem.ts';
 import type { VideoAspectRatio, VideoJobRecord, VideoMode, VideoResolution } from '../../types/video.ts';
 import { getProviderAdapter } from '../providers/registry.ts';
 import { getVideoAdapter } from './adapters.ts';
 import { enhanceVideoPrompt } from './promptEnhancer.ts';
 import { buildStitchPrompt, encodeStitchEnvelope, parseStitchEnvelope } from './stitcher.ts';
-import { createSignedMediaToken, isSafeRemoteVideoUrl, saveVideoBuffer } from './storage.ts';
+import {
+  createSignedMediaToken,
+  downloadRemoteVideoBuffer,
+  isSafeRemoteVideoUrl,
+  saveVideoBuffer,
+} from './storage.ts';
 
 export type VideoIntentType = 'none' | 'capability_inquiry' | 'generate_video';
 
@@ -68,7 +73,10 @@ const VIDEO_INTENT_SCHEMA = {
 const VIDEO_KEYWORD_RE =
   /video|clip|footage|animation|animate|reel|tiktok|movie|mp4|t2v|i2v|text-to-video|image-to-video|فيديو|فيديوهات|فديو|مقطع|كليب|تحريك|انيميشن|vidéo|vídeo/i;
 
-export async function detectVideoIntent(prompt: string): Promise<VideoIntentAnalysis> {
+export async function detectVideoIntent(
+  prompt: string,
+  plannerTarget?: { providerId: ProviderId; modelId: string; apiKey?: string },
+): Promise<VideoIntentAnalysis> {
   if (!VIDEO_KEYWORD_RE.test(prompt)) {
     return {
       intent: 'none',
@@ -82,9 +90,10 @@ export async function detectVideoIntent(prompt: string): Promise<VideoIntentAnal
   }
 
   try {
-    const gemini = getProviderAdapter('gemini');
-    const res = await gemini.generate({
-      modelId: 'gemini-3.5-flash-lite',
+    const planner = getProviderAdapter(plannerTarget?.providerId ?? 'gemini');
+    const res = await planner.generate({
+      modelId: plannerTarget?.modelId ?? 'gemini-3.5-flash-lite',
+      apiKey: plannerTarget?.apiKey,
       prompt: `Classify whether this user message asks about AI video generation capabilities or requests generating an actual video clip right now. Works in ANY language (Arabic, English, etc.).
 
 Examples:
@@ -166,7 +175,11 @@ export function serializeJobRow(row: {
   const stitch = parseStitchEnvelope(row.externalJobId);
   const spec = VIDEO_MODEL_MAP[row.modelId];
   const resolution = row.resolution as VideoResolution;
-  const cost = spec ? estimateVideoCost(spec, row.durationSec, resolution) : null;
+  const cost = spec
+    ? stitch
+      ? estimateVideoCostForClipDurations(spec, stitch.clips.map((clip) => clip.durationSec), resolution)
+      : estimateVideoCost(spec, row.durationSec, resolution)
+    : null;
 
   return {
     id: row.id,
@@ -224,15 +237,21 @@ export async function runVideoToolFromChat(params: {
   const connectedVideoProviders = VIDEO_MODELS.filter(
     (m) =>
       m.providerId &&
-      !m.requiresPaidApproval &&
       m.providerId !== 'gemini' &&
       params.decryptedKeys.has(m.providerId as ThirdPartyProviderId),
   );
 
-  // Pick a compatible connected video model if available
+  // Chat messages do not have a dedicated per-generation billing confirmation control.
+  // Therefore, automatic chat dispatch is restricted to truly zero-cost hosted models.
+  // Trial-credit and paid models remain available from Video Studio, where each job
+  // requires an explicit one-time confirmation enforced again by the backend.
+  const chatSafeVideoProviders = connectedVideoProviders.filter(
+    (m) => m.pricingTier === 'completely_free',
+  );
+
   const preferredModel =
-    connectedVideoProviders.find((m) => m.supportedModes.includes(params.analysis.preferredMode)) ??
-    connectedVideoProviders.find((m) => m.supportedModes.includes('text_to_video')) ??
+    chatSafeVideoProviders.find((m) => m.supportedModes.includes(params.analysis.preferredMode)) ??
+    chatSafeVideoProviders.find((m) => m.supportedModes.includes('text_to_video')) ??
     null;
 
   // Case 1: Actual generation request + connected video provider + authenticated user
@@ -351,6 +370,34 @@ export async function runVideoToolFromChat(params: {
               status: 'succeeded',
             });
             if (updated) row = updated;
+          } else if (submitted.status === 'succeeded' && submitted.outputVideoUrl) {
+            try {
+              const outputHosts =
+                providerId === 'replicate'
+                  ? ['replicate.delivery']
+                  : providerId === 'fal'
+                    ? ['fal.media']
+                    : [];
+              if (outputHosts.length === 0) {
+                throw new Error('No trusted archival host is configured for this provider.');
+              }
+              const downloaded = await downloadRemoteVideoBuffer(
+                submitted.outputVideoUrl,
+                outputHosts,
+              );
+              const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+              const updated = await updateVideoJobRow(params.userId, row.id, {
+                localFilename: filename,
+                outputVideoUrl: null,
+                status: 'succeeded',
+              });
+              if (updated) row = updated;
+            } catch (downloadError) {
+              console.warn(
+                'Video tool rendered successfully but could not cache the output locally:',
+                downloadError,
+              );
+            }
           }
         }
 
@@ -429,7 +476,9 @@ CRITICAL FACTS about this platform right now:
   6. **Pollinations.ai** — Verified live: video endpoints currently charge paid Pollen credits per video (not free zero-auth).
   7. **Self-hosted open-source** (HunyuanVideo / CogVideoX) — Completely free software on the user's own local GPU (16–24GB+ VRAM), no free hosted API.
 - User signed in status: ${typeof params.userId === 'number' ? 'Signed in' : 'Not signed in (Guest)'}.
-- If no video provider is connected yet, state honestly that **no permanently free unlimited video API currently exists**, then give the user 2 clear next steps: (a) connect a free-credit or prepaid key (SiliconFlow / Replicate / fal.ai / HF) in **Settings → Connected Providers**, or (b) explicitly approve enabling the built-in paid **Gemini Omni 1.2 Flash** engine.
+- Never launch a provider that may consume promotional credits or incur charges directly from chat. Chat has no explicit per-generation billing-confirmation UI. Send users to **Video Studio** for those models, where the backend requires a one-time confirmation for every generation.
+- Clearly distinguish a provider key being connected from a model being free. Promotional credits are not unlimited free access, and providers may charge after credits expire.
+- If no genuinely zero-cost hosted video provider is connected, explain that chat cannot launch a video job without per-job confirmation and direct the user to **Video Studio**.
 - Be honest, brief, clear, and helpful.`,
     prompt: params.userPrompt,
   });
@@ -438,16 +487,16 @@ CRITICAL FACTS about this platform right now:
     handled: true,
     responseText: statusReport.text,
     rationale:
-      connectedVideoProviders.length > 0
-        ? `Video capability check — live connected providers: ${connectedNames}.`
-        : 'Video tool detected request; awaiting a connected video provider key or approval for paid Gemini Omni Flash.',
+      chatSafeVideoProviders.length > 0
+        ? `Video capability check — zero-cost hosted providers available in chat: ${chatSafeVideoProviders.map((m) => `${m.name} (${m.providerId})`).join(', ')}.`
+        : `Video request detected. Connected video providers: ${connectedNames}. These providers may consume credits or incur charges, so launch them from Video Studio with one-time per-generation confirmation.`,
     executedModelId: statusReport.modelId,
     executedModelName: 'Central AI Video Router',
     executedProviderId: 'gemini',
     latencyMs: Date.now() - started,
     inputTokensEst: statusReport.inputTokensEst,
     outputTokensEst: statusReport.outputTokensEst,
-    status: connectedVideoProviders.length > 0 ? 'completed' : 'unconfigured',
+    status: chatSafeVideoProviders.length > 0 ? 'completed' : 'unconfigured',
     actionLinks: [
       { label: 'Open Video Studio', target: 'video' },
       { label: 'Connect Video Provider Key', target: 'settings' },

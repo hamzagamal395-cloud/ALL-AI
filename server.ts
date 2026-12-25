@@ -1,18 +1,21 @@
+import 'dotenv/config';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
 import multer from 'multer';
+import { getUploadBatchValidationError, MULTIPART_LIMITS, MAX_UPLOAD_FILES } from './src/server/attachments/uploadLimits.ts';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
-import { AI_MODELS } from './src/data/catalog.ts';
+import { AI_MODELS, requiresProviderUsageConfirmation } from './src/data/catalog.ts';
 import {
   PRICING_TIER_LABELS,
   VIDEO_MODEL_MAP,
   VIDEO_MODELS,
+  estimateVideoCostForClipDurations,
   getClipPlan,
+  getSupportedVideoDurations,
 } from './src/data/videoCatalog.ts';
 import {
   appendMessage,
@@ -54,11 +57,13 @@ import {
 import {
   deleteGuestAttachment,
   deleteUploadFile,
+  ensureUploadsDir,
   getGuestAttachment,
   resolveSafeUploadPath,
   saveGuestAttachment,
   saveUploadBuffer,
   serializeAttachmentRecord,
+  UPLOADS_BASE_DIR,
   verifyAttachmentAccessToken,
 } from './src/server/attachments/storage.ts';
 import { encryptSecret, maskSecretHint } from './src/server/crypto.ts';
@@ -72,15 +77,18 @@ import {
 import { resolveProvidersForUser } from './src/server/providers/registry.ts';
 import { getVideoAdapter } from './src/server/video/adapters.ts';
 import { enhanceVideoPrompt } from './src/server/video/promptEnhancer.ts';
+import { planLongVideoScenes } from './src/server/video/longVideo.ts';
 import {
   buildStitchPrompt,
   downloadAndStitchClips,
   encodeStitchEnvelope,
   parseStitchEnvelope,
+  areAllStitchClipsTerminal,
 } from './src/server/video/stitcher.ts';
 import {
   deleteLocalVideo,
-  isSafeRemoteVideoUrl,
+  downloadRemoteVideoBuffer,
+  isSafeRemoteVideoUrlResolved,
   resolveSafeVideoPath,
   saveVideoBuffer,
   verifySignedMediaToken,
@@ -89,7 +97,6 @@ import { serializeJobRow as serializeVideoJob } from './src/server/video/tool.ts
 import type { OrchestrationMode, ThirdPartyProviderId } from './src/types/ecosystem.ts';
 import type { VideoModelWithStatus } from './src/types/video.ts';
 
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -110,6 +117,13 @@ const orchestrateLimiter = createRateLimiter({
   maxAuthenticated: 20,
   maxGuest: 8,
   label: 'AI orchestration',
+});
+
+const providerKeyLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxAuthenticated: 10,
+  maxGuest: 0,
+  label: 'provider key verification and storage',
 });
 
 app.use('/api', optionalAuth, apiLimiter);
@@ -167,12 +181,15 @@ const saveKeySchema = z.object({
     'siliconflow',
     'replicate',
     'fal',
+    'sambanova',
+    'nvidia',
+    'cloudflare',
   ]),
-  apiKey: z.string().trim().min(8, 'API key appears too short.').max(300, 'API key is too long.'),
+  apiKey: z.string().trim().min(8, 'API key appears too short.').max(400, 'API key is too long.'),
   verify: z.boolean().optional(),
 });
 
-app.post('/api/providers/keys', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/providers/keys', requireAuth, providerKeyLimiter, async (req: AuthRequest, res) => {
   const parsed = saveKeySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid provider key payload.' });
@@ -257,17 +274,25 @@ app.delete('/api/providers/keys/:providerId', requireAuth, async (req: AuthReque
 // ---- Secure Multipart File Uploads & Attachment Management ----
 const uploadLimiter = createRateLimiter({
   windowMs: 60_000,
-  maxAuthenticated: 30,
-  maxGuest: 12,
+  maxAuthenticated: 10,
+  maxGuest: 4,
   label: 'file uploads',
 });
 
 const uploadMiddleware = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 20 * 1024 * 1024, // 20 MB per file hard ceiling
-    files: 5,
-  },
+  // Stream incoming uploads to private temporary files rather than retaining all
+  // uploaded buffers in Node memory while the multipart request is parsed.
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) => {
+      ensureUploadsDir()
+        .then(() => callback(null, UPLOADS_BASE_DIR))
+        .catch((error: Error) => callback(error, UPLOADS_BASE_DIR));
+    },
+    filename: (_req, _file, callback) => {
+      callback(null, `${crypto.randomUUID()}.upload`);
+    },
+  }),
+  limits: MULTIPART_LIMITS,
 });
 
 async function resolveAttachmentInputs(
@@ -354,21 +379,40 @@ async function resolveAttachmentInputs(
 }
 
 app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
-  uploadMiddleware.array('files', 5)(req, res, async (multerErr) => {
+  uploadMiddleware.array('files', MAX_UPLOAD_FILES)(req, res, async (multerErr) => {
     if (multerErr) {
+      const partialFiles = (req.files as Express.Multer.File[] | undefined) ?? [];
+      await Promise.all(
+        partialFiles.map((file) => fs.promises.unlink(file.path).catch(() => {})),
+      );
+
       const msg =
         multerErr instanceof multer.MulterError && multerErr.code === 'LIMIT_FILE_SIZE'
           ? 'File exceeds the 20 MB maximum upload size.'
           : multerErr instanceof multer.MulterError && multerErr.code === 'LIMIT_FILE_COUNT'
             ? 'You can upload up to 5 files at once.'
-            : multerErr.message || 'Upload failed.';
-      res.status(400).json({ error: msg });
+            : multerErr instanceof multer.MulterError &&
+                ['LIMIT_FIELD_COUNT', 'LIMIT_FIELD_VALUE', 'LIMIT_PART_COUNT', 'LIMIT_HEADER_PAIRS'].includes(multerErr.code)
+              ? 'Multipart request contains too many fields or headers.'
+              : multerErr.message || 'Upload failed.';
+      res.status(multerErr instanceof multer.MulterError ? 413 : 400).json({ error: msg });
       return;
     }
 
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
     if (files.length === 0) {
       res.status(400).json({ error: 'No files were attached.' });
+      return;
+    }
+
+    const batchValidationError = getUploadBatchValidationError(
+      files.map((file) => file.size),
+    );
+    if (batchValidationError) {
+      await Promise.all(
+        files.map((file) => fs.promises.unlink(file.path).catch(() => {})),
+      );
+      res.status(413).json({ error: batchValidationError });
       return;
     }
 
@@ -386,17 +430,21 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
     const errors: string[] = [];
 
     for (const file of files) {
-      const check = validateIncomingFile(file.originalname, file.buffer);
-      if (!check.ok) {
-        errors.push(check.error);
-        continue;
-      }
-
-      const { spec, safeName } = check;
       let storageFilename: string | null = null;
+      let safeName = file.originalname;
       try {
-        storageFilename = await saveUploadBuffer(spec.extension, file.buffer);
-        const processed = await processUploadedFile(spec, file.buffer, safeName);
+        // Read one temporary upload into memory at a time.
+        const buffer = await fs.promises.readFile(file.path);
+        const check = validateIncomingFile(file.originalname, buffer);
+        if (!check.ok) {
+          errors.push(check.error);
+          continue;
+        }
+
+        const { spec } = check;
+        safeName = check.safeName;
+        storageFilename = await saveUploadBuffer(spec.extension, buffer);
+        const processed = await processUploadedFile(spec, buffer, safeName);
 
         if (req.dbUser) {
           const row = await createAttachmentRow({
@@ -407,7 +455,7 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
             mimeType: spec.mimeType,
             fileKind: spec.fileKind,
             extension: spec.extension,
-            sizeBytes: file.buffer.length,
+            sizeBytes: buffer.length,
             status: processed.status,
             extractedText: processed.extractedText,
             extractionSummary: processed.extractionSummary,
@@ -426,7 +474,7 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
             mimeType: spec.mimeType,
             fileKind: spec.fileKind,
             extension: spec.extension,
-            sizeBytes: file.buffer.length,
+            sizeBytes: buffer.length,
             status: processed.status,
             extractedText: processed.extractedText,
             extractionSummary: processed.extractionSummary,
@@ -439,12 +487,15 @@ app.post('/api/attachments/upload', uploadLimiter, (req: AuthRequest, res) => {
             guestToken: guest.token,
           });
         }
+        storageFilename = null;
       } catch (err) {
         if (storageFilename) await deleteUploadFile(storageFilename);
         console.error('Upload handling error:', err);
         errors.push(
           `${safeName}: ${err instanceof Error ? err.message : 'Failed to store uploaded file.'}`,
         );
+      } finally {
+        await fs.promises.unlink(file.path).catch(() => {});
       }
     }
 
@@ -517,6 +568,11 @@ app.get('/api/attachments/:id/file', async (req: AuthRequest, res) => {
     const totalSize = stat.size;
     const safeDownloadName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
 
+    // Attachment URLs contain bearer-style HMAC tokens; never let shared caches persist them.
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
     res.setHeader('Content-Type', mimeType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Accept-Ranges', 'bytes');
@@ -731,6 +787,7 @@ const orchestrateSchema = z.object({
   prompt: z.string().trim().min(1, 'Please enter a prompt.').max(12000, 'Prompt is too long.'),
   mode: z.enum(['auto', 'manual', 'multi', 'compare']).default('auto'),
   selectedModelIds: z.array(z.string().max(120)).max(3).optional(),
+  confirmProviderUsage: z.boolean().default(false),
   conversationId: z.string().uuid().optional().nullable(),
   attachmentIds: z.array(z.string().uuid()).max(8).optional(),
   guestTokens: z.record(z.string(), z.string()).optional(),
@@ -752,8 +809,16 @@ app.post('/api/orchestrate/stream', orchestrateLimiter, async (req: AuthRequest,
     return;
   }
 
-  const { prompt, mode, selectedModelIds, conversationId, attachmentIds, guestTokens, history } =
-    parsed.data;
+  const {
+    prompt,
+    mode,
+    selectedModelIds,
+    confirmProviderUsage,
+    conversationId,
+    attachmentIds,
+    guestTokens,
+    history,
+  } = parsed.data;
   const user = req.dbUser;
 
   // Set SSE headers for real progressive streaming
@@ -802,6 +867,7 @@ app.post('/api/orchestrate/stream', orchestrateLimiter, async (req: AuthRequest,
       prompt,
       mode: mode as OrchestrationMode,
       selectedModelIds,
+      confirmProviderUsage,
       history: effectiveHistory,
       userId: user?.id,
       attachments: resolved,
@@ -928,8 +994,16 @@ app.post('/api/orchestrate', orchestrateLimiter, async (req: AuthRequest, res) =
     return;
   }
 
-  const { prompt, mode, selectedModelIds, conversationId, attachmentIds, guestTokens, history } =
-    parsed.data;
+  const {
+    prompt,
+    mode,
+    selectedModelIds,
+    confirmProviderUsage,
+    conversationId,
+    attachmentIds,
+    guestTokens,
+    history,
+  } = parsed.data;
   const user = req.dbUser;
 
   try {
@@ -961,6 +1035,7 @@ app.post('/api/orchestrate', orchestrateLimiter, async (req: AuthRequest, res) =
       prompt,
       mode: mode as OrchestrationMode,
       selectedModelIds,
+      confirmProviderUsage,
       history: effectiveHistory,
       userId: user?.id,
       attachments: resolved,
@@ -1103,6 +1178,13 @@ const videoSubmitLimiter = createRateLimiter({
   label: 'video generation',
 });
 
+const videoPollLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxAuthenticated: 120,
+  maxGuest: 0,
+  label: 'video status polling',
+});
+
 const activeStitchJobs = new Set<string>();
 
 app.get('/api/video/catalog', async (req: AuthRequest, res) => {
@@ -1111,17 +1193,20 @@ app.get('/api/video/catalog', async (req: AuthRequest, res) => {
     const connectedMap = new Map(statuses.map((s) => [s.id, s.connected]));
 
     const models: VideoModelWithStatus[] = VIDEO_MODELS.map((m) => {
+      const hasProviderAdapter = Boolean(m.providerId && getVideoAdapter(m.providerId));
       const connected = m.providerId
-        ? !m.requiresPaidApproval && Boolean(connectedMap.get(m.providerId))
+        ? hasProviderAdapter && Boolean(connectedMap.get(m.providerId))
         : false;
-      const activatable = Boolean(m.providerId && !m.requiresPaidApproval && m.apiModelId);
+      const activatable = Boolean(m.providerId && m.apiModelId && hasProviderAdapter);
       let statusLabel = PRICING_TIER_LABELS[m.pricingTier] ?? m.pricingTier;
-      if (m.requiresPaidApproval) {
-        statusLabel = 'Paid Only · Not Activated';
-      } else if (!m.providerId) {
+      if (!m.providerId) {
         statusLabel = 'Self-Host Only · Completely Free';
-      } else if (connected) {
+      } else if (!hasProviderAdapter) {
+        statusLabel = 'Integration Unavailable · No Video Adapter';
+      } else if (connected && m.pricingTier === 'completely_free') {
         statusLabel = 'Connected · Ready';
+      } else if (connected) {
+        statusLabel = 'Connected · Per-Generation Confirmation Required';
       } else {
         statusLabel = `Key Required (${m.providerId})`;
       }
@@ -1145,6 +1230,45 @@ const videoEnhanceSchema = z.object({
   style: z.string().max(80).optional(),
 });
 
+const longVideoPlanSchema = z.object({
+  prompt: z.string().trim().min(3).max(3000),
+  sceneCount: z.number().int().min(2).max(20),
+  sceneDurationSec: z.number().int().min(3).max(20),
+  style: z.string().max(80).default('Cinematic'),
+  aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
+  plannerModelId: z.string().min(1).max(120),
+  confirmPlannerUsage: z.boolean().default(false),
+});
+
+app.post('/api/video/long/plan', requireAuth, videoEnhanceLimiter, async (req: AuthRequest, res) => {
+  const parsed = longVideoPlanSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid long-video plan.' }); return; }
+  try {
+    const model = AI_MODELS.find((entry) => entry.id === parsed.data.plannerModelId);
+    if (!model || !model.supportsTextChat || !model.apiProviderId || !model.apiModelId || model.pricing === 'paid_only') {
+      res.status(400).json({ error: 'Choose a supported connected text model that is not paid-only.' });
+      return;
+    }
+    if (requiresProviderUsageConfirmation(model) && !parsed.data.confirmPlannerUsage) {
+      res.status(402).json({ error: model.name + ' uses a limited provider quota or credits. Confirm its use before planning the scenes.', requiresConfirmation: true });
+      return;
+    }
+    const { statuses, decryptedKeys } = await resolveProvidersForUser(req.dbUser!.id);
+    const connected = statuses.some((status) => status.id === model.apiProviderId && status.connected);
+    if (!connected) { res.status(400).json({ error: 'Connect the selected scene-planning provider in Settings first.' }); return; }
+    const apiKey = model.apiProviderId === 'gemini' ? undefined : decryptedKeys.get(model.apiProviderId as ThirdPartyProviderId);
+    if (model.apiProviderId !== 'gemini' && !apiKey) { res.status(400).json({ error: 'The selected provider key is not active.' }); return; }
+    const plan = await planLongVideoScenes({
+      ...parsed.data,
+      plannerProviderId: model.apiProviderId,
+      plannerModelId: model.apiModelId,
+      apiKey,
+    });
+    res.json({ plan });
+  } catch (error) {
+    res.status(502).json({ error: error instanceof Error ? error.message : 'Could not plan the long video.' });
+  }
+});
 app.post('/api/video/enhance', videoEnhanceLimiter, async (req: AuthRequest, res) => {
   const parsed = videoEnhanceSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1177,10 +1301,26 @@ const submitVideoSchema = z.object({
   enhancedPrompt: z.string().max(4000).nullable().optional(),
   style: z.string().max(80).optional(),
   aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
-  durationSec: z.number().int().min(3).max(60).default(5),
-  resolution: z.enum(['480p', '540p', '720p', '1080p']).default('720p'),
+  durationSec: z.number().int().min(3).max(300).default(5),
+  resolution: z.enum(['480p', '540p', '720p', '768p', '1080p', '1440p', '2160p']).default('720p'),
   referenceImageDataUrl: z.string().max(7_000_000).optional(),
   sourceVideoUrl: z.string().url().max(1000).optional(),
+  cameraMotion: z.enum([
+    'dolly_in',
+    'dolly_out',
+    'dolly_left',
+    'dolly_right',
+    'jib_up',
+    'jib_down',
+    'static',
+    'focus_shift',
+  ]).nullable().optional(),
+  generateAudio: z.boolean().optional(),
+  // Explicit, one-request consent. Never persist this as a blanket billing authorization.
+  confirmPotentialCharges: z.boolean().default(false),
+  scenePrompts: z.array(z.string().trim().min(30).max(8000)).min(2).max(20).optional(),
+  continuityBible: z.string().trim().min(20).max(2400).optional(),
+  sceneDurationSec: z.number().int().min(3).max(20).optional(),
 });
 
 app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthRequest, res) => {
@@ -1197,12 +1337,6 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     return;
   }
 
-  if (spec.requiresPaidApproval) {
-    res.status(403).json({
-      error: `${spec.name} is a paid-only model and has not been activated. Explicitly approve paid billing before enabling it.`,
-    });
-    return;
-  }
 
   if (!spec.providerId || !spec.apiModelId) {
     res.status(400).json({
@@ -1229,9 +1363,17 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     }
   }
 
-  if ((data.mode === 'video_to_video' || data.mode === 'extend') && data.sourceVideoUrl) {
-    if (!isSafeRemoteVideoUrl(data.sourceVideoUrl)) {
-      res.status(400).json({ error: 'Source video URL must be a public HTTPS URL.' });
+  if (data.mode === 'video_to_video' || data.mode === 'extend') {
+    if (!data.sourceVideoUrl) {
+      res.status(400).json({
+        error: data.mode === 'extend'
+          ? 'A source video URL is required to extend a video.'
+          : 'A source video URL is required for Video-to-Video generation.',
+      });
+      return;
+    }
+    if (!(await isSafeRemoteVideoUrlResolved(data.sourceVideoUrl))) {
+      res.status(400).json({ error: 'Source video URL must be a public HTTPS URL without embedded credentials or private IP addresses.' });
       return;
     }
   }
@@ -1253,56 +1395,101 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     return;
   }
 
-  if (!spec.durationsSec.includes(data.durationSec)) {
-    res.status(400).json({
-      error: `${spec.name} does not support ${data.durationSec}s. Supported durations: ${spec.durationsSec.map((d) => `${d}s`).join(', ')}.`,
-    });
-    return;
-  }
-
   const effectiveAspect = spec.aspectRatios.includes(data.aspectRatio)
     ? data.aspectRatio
     : spec.aspectRatios[0];
   const effectiveResolution = spec.resolutions.includes(data.resolution)
     ? data.resolution
     : spec.resolutions[0];
+  const isLongVideo = Boolean(data.scenePrompts?.length);
+  if (isLongVideo && (data.mode !== 'text_to_video' || !data.continuityBible || !data.sceneDurationSec || !spec.supportsMultiClipStitch || !adapter.poll)) {
+    res.status(400).json({ error: 'Long Video Maker currently requires a text-to-video model with asynchronous multi-clip stitching.' });
+    return;
+  }
+  if (isLongVideo && (data.scenePrompts!.length < 2 || data.durationSec !== data.scenePrompts!.length * data.sceneDurationSec! || !spec.nativeDurationsSec.includes(data.sceneDurationSec!))) {
+    res.status(400).json({ error: 'Long-video scene count, total duration, or native scene duration does not match the selected model.' });
+    return;
+  }
+  const supportedDurations = getSupportedVideoDurations(spec, effectiveResolution);
+
+  if (!isLongVideo && !supportedDurations.includes(data.durationSec)) {
+    res.status(400).json({
+      error: `${spec.name} does not support ${data.durationSec}s at ${effectiveResolution}. Supported durations: ${supportedDurations.map((d) => `${d}s`).join(', ')}.`,
+    });
+    return;
+  }
   const effectivePrompt =
     data.style && !data.prompt.toLowerCase().includes(data.style.toLowerCase())
       ? `${data.prompt} (Style: ${data.style})`
       : data.prompt;
-  const clipPlan = getClipPlan(spec, data.durationSec);
-
+  const clipPlan = isLongVideo
+    ? { clips: data.scenePrompts!.length, clipDurations: data.scenePrompts!.map(() => data.sceneDurationSec!), isStitched: true }
+    : getClipPlan(spec, data.durationSec);
+  const estimatedCost = estimateVideoCostForClipDurations(spec, clipPlan.clipDurations, effectiveResolution);
+  const requiresSpendConsent = spec.pricingTier !== 'completely_free';
+  if (requiresSpendConsent && !data.confirmPotentialCharges) {
+    const estimateText = estimatedCost.usd === null ? estimatedCost.label : estimatedCost.usd.toFixed(2) + ' USD';
+    res.status(402).json({
+      error: spec.name + ' requires one-time approval before using provider credits or paid usage. Estimated cost for this generation: ' + estimateText + '. ' + (isLongVideo ? clipPlan.clips + ' separate scene clips will be submitted.' : ''),
+      requiresConfirmation: true,
+      pricingTier: spec.pricingTier,
+      estimatedCostUsd: estimatedCost.usd,
+      clipCount: clipPlan.clips,
+    });
+    return;
+  }
   const started = Date.now();
   try {
     let finalRow;
 
     if (clipPlan.isStitched && adapter.poll) {
-      const submittedClips = await Promise.all(
-        clipPlan.clipDurations.map(async (clipDur, idx) => {
-          const clipOut = await adapter.submit({
-            apiKey,
-            apiModelId: spec.apiModelId!,
-            mode: data.mode,
-            prompt: buildStitchPrompt(effectivePrompt, idx, clipPlan.clips),
-            aspectRatio: effectiveAspect,
-            durationSec: clipDur,
-            resolution: effectiveResolution,
-            referenceImageDataUrl: data.referenceImageDataUrl,
-            sourceVideoUrl: data.sourceVideoUrl,
-          });
-          return {
-            index: idx,
-            durationSec: clipDur,
-            externalJobId: clipOut.externalJobId,
-            pollUrl: clipOut.pollUrl ?? null,
-            status: clipOut.status,
-            outputVideoUrl: clipOut.outputVideoUrl ?? null,
-            errorMessage: clipOut.errorMessage ?? null,
-          };
-        }),
-      );
+      const submittedClips: {
+        index: number;
+        durationSec: number;
+        externalJobId: string | null;
+        pollUrl: string | null;
+        status: 'queued' | 'processing' | 'succeeded' | 'failed' | 'canceled';
+        outputVideoUrl: string | null;
+        errorMessage: string | null;
+      }[] = new Array(clipPlan.clips);
+      let nextClipIndex = 0;
+      const submitWorker = async () => {
+        while (true) {
+          const idx = nextClipIndex++;
+          if (idx >= clipPlan.clipDurations.length) return;
+          const clipDur = clipPlan.clipDurations[idx];
+          try {
+            const clipOut = await adapter.submit({
+              apiKey,
+              apiModelId: spec.apiModelId!,
+              mode: data.mode,
+              prompt: data.scenePrompts?.[idx] ?? buildStitchPrompt(effectivePrompt, idx, clipPlan.clips),
+              aspectRatio: effectiveAspect,
+              durationSec: clipDur,
+              resolution: effectiveResolution,
+              referenceImageDataUrl: data.referenceImageDataUrl,
+              sourceVideoUrl: data.sourceVideoUrl,
+              cameraMotion: data.cameraMotion,
+              generateAudio: data.generateAudio,
+            });
+            submittedClips[idx] = {
+              index: idx, durationSec: clipDur, externalJobId: clipOut.externalJobId,
+              pollUrl: clipOut.pollUrl ?? null, status: clipOut.status,
+              outputVideoUrl: clipOut.outputVideoUrl ?? null, errorMessage: clipOut.errorMessage ?? null,
+            };
+          } catch (clipError) {
+            submittedClips[idx] = {
+              index: idx, durationSec: clipDur, externalJobId: null, pollUrl: null,
+              status: 'failed', outputVideoUrl: null,
+              errorMessage: clipError instanceof Error ? clipError.message.slice(0, 500) : 'Scene submission failed.',
+            };
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, clipPlan.clips) }, () => submitWorker()));
 
-      const hasFailure = submittedClips.some((c) => c.status === 'failed');
+      const hasFailure = submittedClips.some((c) => c.status === 'failed' || c.status === 'canceled');
+      const allSubmissionsTerminal = areAllStitchClipsTerminal(submittedClips);
       finalRow = await createVideoJobRow({
         userId: req.dbUser!.id,
         providerId: spec.providerId,
@@ -1315,7 +1502,7 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
         aspectRatio: effectiveAspect,
         durationSec: data.durationSec,
         resolution: effectiveResolution,
-        status: hasFailure ? 'failed' : 'queued',
+        status: hasFailure && allSubmissionsTerminal ? 'failed' : 'queued',
         externalJobId: encodeStitchEnvelope(submittedClips),
         pollUrl: null,
         outputVideoUrl: null,
@@ -1332,6 +1519,8 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
         resolution: effectiveResolution,
         referenceImageDataUrl: data.referenceImageDataUrl,
         sourceVideoUrl: data.sourceVideoUrl,
+            cameraMotion: data.cameraMotion,
+            generateAudio: data.generateAudio,
       });
 
       const row = await createVideoJobRow({
@@ -1361,6 +1550,33 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
           status: 'succeeded',
         });
         if (updated) finalRow = updated;
+      } else if (submitted.status === 'succeeded' && submitted.outputVideoUrl) {
+        // Persist immediate provider outputs locally so CDN URLs do not become
+        // the only copy in a user's video history.
+        try {
+          const outputHosts =
+            spec.providerId === 'replicate'
+              ? ['replicate.delivery']
+              : spec.providerId === 'fal'
+                ? ['fal.media']
+                : [];
+          if (outputHosts.length === 0) {
+            throw new Error('No trusted archival host is configured for this provider.');
+          }
+          const downloaded = await downloadRemoteVideoBuffer(submitted.outputVideoUrl, outputHosts);
+          const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            localFilename: filename,
+            outputVideoUrl: null,
+            status: 'succeeded',
+          });
+          if (updated) finalRow = updated;
+        } catch (downloadError) {
+          console.warn(
+            'Video rendered successfully but could not be cached locally:',
+            downloadError,
+          );
+        }
       }
     }
 
@@ -1404,7 +1620,7 @@ app.get('/api/video/jobs', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.get('/api/video/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/video/jobs/:id', requireAuth, videoPollLimiter, async (req: AuthRequest, res) => {
   const idParse = z.string().uuid().safeParse(req.params['id']);
   if (!idParse.success) {
     res.status(400).json({ error: 'Invalid video job ID.' });
@@ -1451,10 +1667,13 @@ app.get('/api/video/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
         const failedClip = updatedClips.find(
           (c) => c.status === 'failed' || c.status === 'canceled',
         );
+        const allTerminal = areAllStitchClipsTerminal(updatedClips);
         const allSucceeded = updatedClips.every((c) => c.status === 'succeeded' && c.outputVideoUrl);
         const encoded = encodeStitchEnvelope(updatedClips);
 
-        if (failedClip) {
+        // A failed scene must not stop polling the other submitted scenes. They may
+        // still be rendering (and may already have consumed provider credits).
+        if (failedClip && allTerminal) {
           const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
             status: 'failed',
             externalJobId: encoded,
@@ -1501,19 +1720,54 @@ app.get('/api/video/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
             (c) => c.status === 'processing' || c.status === 'succeeded',
           );
           const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
-            status: anyProcessing ? 'processing' : 'queued',
+            status: failedClip || anyProcessing ? 'processing' : 'queued',
             externalJobId: encoded,
           });
           if (updated) row = updated;
         }
       } else if (adapter?.poll && apiKey) {
         const polled = await adapter.poll(apiKey, row.externalJobId, row.pollUrl);
-        const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
-          status: polled.status,
-          outputVideoUrl: polled.outputVideoUrl ?? row.outputVideoUrl,
-          errorMessage: polled.errorMessage ?? row.errorMessage,
-        });
-        if (updated) row = updated;
+        const outputUrl = polled.outputVideoUrl ?? row.outputVideoUrl;
+
+        if (polled.status === 'succeeded' && outputUrl && !row.localFilename) {
+          try {
+            const outputHosts =
+              row.providerId === 'replicate'
+                ? ['replicate.delivery']
+                : row.providerId === 'fal'
+                  ? ['fal.media']
+                  : [];
+            if (outputHosts.length === 0) {
+              throw new Error('No trusted archival host is configured for this provider.');
+            }
+            const downloaded = await downloadRemoteVideoBuffer(outputUrl, outputHosts);
+            const filename = await saveVideoBuffer(row.id, downloaded.buffer);
+            const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+              status: 'succeeded',
+              localFilename: filename,
+              outputVideoUrl: null,
+              errorMessage: null,
+            });
+            if (updated) row = updated;
+          } catch (downloadError) {
+            // Keep the provider URL playable if archival fails; do not turn a
+            // successful generation into a failed job because of storage trouble.
+            console.warn('Could not cache completed provider video locally:', downloadError);
+            const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+              status: 'succeeded',
+              outputVideoUrl: outputUrl,
+              errorMessage: polled.errorMessage ?? row.errorMessage,
+            });
+            if (updated) row = updated;
+          }
+        } else {
+          const updated = await updateVideoJobRow(req.dbUser!.id, row.id, {
+            status: polled.status,
+            outputVideoUrl: outputUrl,
+            errorMessage: polled.errorMessage ?? row.errorMessage,
+          });
+          if (updated) row = updated;
+        }
       }
     }
 
@@ -1565,6 +1819,12 @@ app.get('/api/video/media/:id', async (req: AuthRequest, res) => {
       res.status(401).json({ error: 'Unauthorized video access.' });
       return;
     }
+
+    // Signed media URLs are bearer credentials, so prevent shared/browser cache reuse.
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
 
     const safePath = resolveSafeVideoPath(row.localFilename);
     if (!fs.existsSync(safePath)) {

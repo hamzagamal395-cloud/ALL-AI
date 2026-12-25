@@ -87,7 +87,11 @@ export function ModelDetailDrawer({
             <div>
               <dt className="text-[#6F6884] dark:text-[#8880A0]">Pricing Tier</dt>
               <dd className="mt-1 font-medium text-[#14111D] dark:text-white">
-                {model.pricing === 'completely_free' ? 'Completely Free / Open' : 'Limited Free Tier'}
+                {model.pricing === 'completely_free'
+                  ? 'Completely Free / Open'
+                  : model.pricing === 'paid_only'
+                    ? 'Paid Only'
+                    : 'Limited Free Tier'}
               </dd>
             </div>
             <div>
@@ -126,10 +130,10 @@ export function ModelDetailDrawer({
             </div>
           </dl>
 
-          {/* Free tier limitations */}
+          {/* Pricing and usage limits */}
           <div>
             <h3 className="text-[13px] font-semibold text-[#14111D] dark:text-white mb-1.5">
-              Free-Tier Limits & Licensing
+              Pricing & Usage Limits
             </h3>
             <p className="text-[14px] leading-relaxed text-[#4F4863] dark:text-[#ABA4C2]">
               {model.freeTierLimits}

@@ -35,7 +35,8 @@ import {
   getAttachmentIcon,
 } from '../components/AttachmentModal.tsx';
 import { ChatMessageItem } from '../components/ChatMessageItem.tsx';
-import { AI_MODELS } from '../data/catalog.ts';
+import { getUploadBatchValidationError } from '../server/attachments/uploadLimits.ts';
+import { AI_MODELS, requiresProviderUsageConfirmation } from '../data/catalog.ts';
 import {
   clearConversationApi,
   deleteAttachmentApi,
@@ -47,6 +48,7 @@ import {
   uploadAttachmentsApi,
 } from '../lib/api.ts';
 import type {
+  AiModelEntry,
   ChatAttachmentRecord,
   ChatMessageRecord,
   ConversationSummary,
@@ -148,6 +150,9 @@ export function Workspace({
   const [isDragging, setIsDragging] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [clearingConfirm, setClearingConfirm] = useState(false);
+  const [usageConfirmation, setUsageConfirmation] = useState<{
+    models: AiModelEntry[];
+  } | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -157,6 +162,7 @@ export function Workspace({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dragCounterRef = useRef(0);
+  const usageConfirmationResolverRef = useRef<((accepted: boolean) => void) | null>(null);
 
   const textModels = useMemo(() => AI_MODELS.filter((m) => m.supportsTextChat), []);
   const connectedProviderIds = useMemo(
@@ -169,6 +175,11 @@ export function Workspace({
     if (!q) return conversations;
     return conversations.filter((c) => c.title.toLowerCase().includes(q));
   }, [conversations, historySearch]);
+
+  useEffect(() => () => {
+    usageConfirmationResolverRef.current?.(false);
+    usageConfirmationResolverRef.current = null;
+  }, []);
 
   // Auto-resize multiline composer textarea
   useEffect(() => {
@@ -332,8 +343,12 @@ export function Workspace({
 
   const handleUploadFiles = async (fileList: File[]) => {
     if (fileList.length === 0) return;
-    if (pendingAttachments.length + fileList.length > 5) {
-      setError('You can attach up to 5 files per message.');
+    const uploadValidationError = getUploadBatchValidationError([
+      ...pendingAttachments.map((attachment) => attachment.sizeBytes),
+      ...fileList.map((file) => file.size),
+    ]);
+    if (uploadValidationError) {
+      setError(uploadValidationError);
       return;
     }
     setError(null);
@@ -382,14 +397,66 @@ export function Workspace({
     abortControllerRef.current?.abort();
   };
 
+  const requestProviderUsageConfirmation = (models: AiModelEntry[]) =>
+    new Promise<boolean>((resolve) => {
+      usageConfirmationResolverRef.current = resolve;
+      setUsageConfirmation({ models });
+    });
+
+  const finishProviderUsageConfirmation = (accepted: boolean) => {
+    const resolve = usageConfirmationResolverRef.current;
+    usageConfirmationResolverRef.current = null;
+    setUsageConfirmation(null);
+    resolve?.(accepted);
+  };
+
   const executeStreamTurn = async (params: {
     promptText: string;
     attachmentsToSend: ChatAttachmentRecord[];
     priorMessages: ChatMessageRecord[];
+    clearComposer?: boolean;
   }) => {
     const { promptText, attachmentsToSend, priorMessages } = params;
     const trimmed = promptText.trim();
     if (!trimmed || sending) return;
+
+    // Auto/Multi may use connected limited-free providers only after this turn's
+    // explicit approval. Manual and Compare ask for the exact selected models.
+    const explicitModelIds =
+      mode === 'manual'
+        ? [selectedModels[0] || 'gemini-helium']
+        : mode === 'compare'
+          ? selectedModels.slice(0, 3)
+          : [];
+    const explicitlySelectedUsageModels = explicitModelIds
+      .map((id) => AI_MODELS.find((model) => model.id === id))
+      .filter((model): model is AiModelEntry => requiresProviderUsageConfirmation(model));
+    const connectedQuotaModels = mode === 'auto' || mode === 'multi'
+      ? AI_MODELS.filter((model) =>
+          model.supportsTextChat &&
+          model.apiProviderId &&
+          model.pricing !== 'completely_free' &&
+          model.pricing !== 'paid_only' &&
+          !model.autoRunAllowed &&
+          (model.availability === 'operational' || model.availability === 'beta') &&
+          providers.some((provider) => provider.id === model.apiProviderId && provider.connected),
+        ).filter((model, index, all) => all.findIndex((candidate) => candidate.apiProviderId === model.apiProviderId) === index)
+      : [];
+    const providerUsageModels = explicitlySelectedUsageModels.length > 0
+      ? explicitlySelectedUsageModels
+      : connectedQuotaModels;
+    let confirmProviderUsage = false;
+    if (providerUsageModels.length > 0) {
+      const accepted = await requestProviderUsageConfirmation(providerUsageModels);
+      if (!accepted) return;
+      confirmProviderUsage = true;
+    }
+
+    // Keep the draft and pending files intact until any one-turn billing consent is accepted.
+    if (params.clearComposer) {
+      setInput('');
+      setPendingAttachments([]);
+    }
 
     setError(null);
     setSending(true);
@@ -437,6 +504,7 @@ export function Workspace({
           mode,
           selectedModelIds:
             mode === 'manual' ? [selectedModels[0] || 'gemini-helium'] : selectedModels,
+          confirmProviderUsage,
           conversationId,
           attachmentIds: attachmentsToSend.map((a) => a.id),
           guestTokens: Object.keys(guestTokens).length > 0 ? guestTokens : undefined,
@@ -524,12 +592,11 @@ export function Workspace({
     const text = (promptOverride ?? input).trim();
     if (!text || sending || uploadingFiles) return;
     const toSend = [...pendingAttachments];
-    setInput('');
-    setPendingAttachments([]);
     await executeStreamTurn({
       promptText: text,
       attachmentsToSend: toSend,
       priorMessages: messages,
+      clearComposer: true,
     });
   };
 
@@ -1133,7 +1200,7 @@ export function Workspace({
                     <span className="hidden sm:inline">Image</span>
                   </button>
                   <span className="hidden md:inline text-[11px] text-[#8E86A4] pl-1.5">
-                    {activeModeMeta.label} · max 20 MB/file
+                    {activeModeMeta.label} · 5 files max · 20 MB/file · 50 MB total
                   </span>
                 </div>
 
@@ -1178,6 +1245,107 @@ export function Workspace({
           </form>
         </div>
       </div>
+
+      {usageConfirmation && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#090711]/75 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) finishProviderUsageConfirmation(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="provider-usage-confirmation-title"
+            aria-describedby="provider-usage-confirmation-description"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                finishProviderUsageConfirmation(false);
+                return;
+              }
+              if (event.key !== 'Tab') return;
+              const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])');
+              const first = buttons[0];
+              const last = buttons[buttons.length - 1];
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+              }
+            }}
+            className="w-full max-w-md rounded-2xl border border-[#DCD6E8] dark:border-[#352B4A] bg-white dark:bg-[#13101D] shadow-2xl p-5 sm:p-6"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-amber-500/12 text-amber-700 dark:text-amber-300 shrink-0">
+                <AlertCircle size={20} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 id="provider-usage-confirmation-title" className="text-[17px] font-semibold text-[#171322] dark:text-white">
+                  Confirm external model usage
+                </h2>
+                <p id="provider-usage-confirmation-description" className="mt-1.5 text-[13px] leading-relaxed text-[#5E5773] dark:text-[#B3ABC8]">
+                  These selected models have limited-free or paid API usage. This request may consume provider quota or incur charges depending on your plan and balance.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => finishProviderUsageConfirmation(false)}
+                aria-label="Close confirmation"
+                className="p-1 rounded-md text-[#827A98] hover:text-[#171322] dark:hover:text-white"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-[#E5E0EE] dark:border-[#30283F] bg-[#FAF9FC] dark:bg-[#0E0C14] p-3">
+              <div className="text-[11px] uppercase tracking-wide font-semibold text-[#827A98] dark:text-[#978FAE]">
+                Models in this request
+              </div>
+              <ul className="mt-2 space-y-1.5">
+                {usageConfirmation.models.map((model) => (
+                  <li key={model.id} className="flex items-start gap-2.5 text-[13px] text-[#342D44] dark:text-[#DED8EC]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0 mt-1.5" />
+                    <span className="min-w-0">
+                      <strong className="block font-semibold">{model.name}</strong>
+                      <span className="block text-[11px] text-[#817992] dark:text-[#9B93B0]">{model.vendor}</span>
+                      <span className="block mt-1 text-[11px] leading-relaxed text-[#6D6682] dark:text-[#A59DB8]">
+                        {model.freeTierLimits || (model.pricing === 'paid_only'
+                          ? 'This model requires paid API usage.'
+                          : 'Free-tier limits and charges depend on your provider account.')}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <p className="mt-3 text-[11px] leading-relaxed text-[#827A98] dark:text-[#938BAA]">
+              Approval applies to this turn only. No standing billing authorization is saved.
+            </p>
+
+            <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => finishProviderUsageConfirmation(false)}
+                className="px-4 py-2.5 rounded-lg border border-[#DCD6E8] dark:border-[#342C46] text-[13px] font-medium text-[#504963] dark:text-[#C5BED7] hover:bg-[#F7F5FA] dark:hover:bg-[#211B2E] transition-colors"
+              >
+                Cancel this turn
+              </button>
+              <button
+                type="button"
+                onClick={() => finishProviderUsageConfirmation(true)}
+                className="px-4 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-[13px] font-semibold text-white transition-colors"
+              >
+                Approve once and continue
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       <AttachmentModal
         attachment={inspectedAttachment}
