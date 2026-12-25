@@ -1316,7 +1316,7 @@ const submitVideoSchema = z.object({
   generateAudio: z.boolean().optional(),
   // Explicit, one-request consent. Never persist this as a blanket billing authorization.
   confirmPotentialCharges: z.boolean().default(false),
-  scenePrompts: z.array(z.string().trim().min(30).max(3500)).min(2).max(20).optional(),
+  scenePrompts: z.array(z.string().trim().min(30).max(8000)).min(2).max(20).optional(),
   continuityBible: z.string().trim().min(20).max(2400).optional(),
   sceneDurationSec: z.number().int().min(3).max(20).optional(),
 });
