@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Clapperboard, Loader2, Sparkles } from 'lucide-react';
-import { estimateVideoCost } from '../data/videoCatalog.ts';
 import { planLongVideoApi, submitLongVideoApi } from '../lib/api.ts';
 import type { VideoAspectRatio, VideoJobRecord, VideoModelWithStatus, VideoResolution } from '../types/video.ts';
 
@@ -41,9 +40,6 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
 
   const sceneDurationSec = selected?.nativeDurationsSec[0] ?? 5;
   const totalDurationSec = sceneCount * sceneDurationSec;
-  const cost = selected
-    ? estimateVideoCost(selected, sceneDurationSec, resolution)
-    : null;
   const rate = selected
     ? selected.pricingEstimate.byResolution[resolution] ?? Object.values(selected.pricingEstimate.byResolution)[0]
     : undefined;
