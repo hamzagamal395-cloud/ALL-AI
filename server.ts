@@ -180,8 +180,9 @@ const saveKeySchema = z.object({
     'fal',
     'sambanova',
     'nvidia',
+    'cloudflare',
   ]),
-  apiKey: z.string().trim().min(8, 'API key appears too short.').max(300, 'API key is too long.'),
+  apiKey: z.string().trim().min(8, 'API key appears too short.').max(400, 'API key is too long.'),
   verify: z.boolean().optional(),
 });
 
