@@ -306,6 +306,8 @@ export async function planLongVideoApi(params: {
   sceneDurationSec: number;
   style: string;
   aspectRatio: VideoAspectRatio;
+  plannerModelId: string;
+  confirmPlannerUsage: boolean;
 }): Promise<LongVideoPlanApiResult> {
   const headers = await optionalAuthHeaders({ 'Content-Type': 'application/json' });
   const res = await fetch('/api/video/long/plan', { method: 'POST', headers, body: JSON.stringify(params) });
