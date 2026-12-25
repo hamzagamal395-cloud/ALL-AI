@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildLongVideoScenePrompt, normalizeLongVideoPlan } from '../server/video/longVideo.ts';
+import { buildLongVideoScenePrompt, normalizeLongVideoPlan } from '../server/video/longVideoCore.ts';
 import {
   VIDEO_MODEL_MAP,
   estimateVideoCost,
