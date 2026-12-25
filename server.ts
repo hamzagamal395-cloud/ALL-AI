@@ -1301,7 +1301,7 @@ const submitVideoSchema = z.object({
   enhancedPrompt: z.string().max(4000).nullable().optional(),
   style: z.string().max(80).optional(),
   aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
-  durationSec: z.number().int().min(3).max(240).default(5),
+  durationSec: z.number().int().min(3).max(300).default(5),
   resolution: z.enum(['480p', '540p', '720p', '768p', '1080p', '1440p', '2160p']).default('720p'),
   referenceImageDataUrl: z.string().max(7_000_000).optional(),
   sourceVideoUrl: z.string().url().max(1000).optional(),
