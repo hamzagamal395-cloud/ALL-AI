@@ -208,6 +208,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
               {plannerModels.length === 0 && <option value="">No connected text AI provider</option>}
               {plannerModels.map((model) => <option key={model.id} value={model.id}>{model.name} · {model.vendor}</option>)}
             </select>
+            {plannerModel && <p className="text-[11px] leading-relaxed text-[#756D89] dark:text-[#A49BB9]">{plannerModel.freeTierLimits || plannerModel.pricingNote || 'Provider usage is subject to its current free-tier limits.'}</p>}
           </label>
           {needsPlannerConsent && plannerModel && (
             <label className="flex items-start gap-2.5 text-xs text-[#5D566F] dark:text-[#B7AFCB]">
