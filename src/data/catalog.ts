@@ -128,7 +128,7 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     id: 'cloudflare',
     name: 'Cloudflare Workers AI',
     description: 'OpenAI-compatible access to Cloudflare-hosted open models through a single account-scoped API.',
-    freeTierInfo: 'Workers Free includes 10,000 Neurons per day across models; after that, requests fail on Free. Workers Paid starts at $5/month and usage above the daily free allocation costs $0.011 per 1,000 Neurons. Some models are paid-only. Add your 32-character Account ID and API token in the format ACCOUNT_ID:API_TOKEN. Choose a model listed as available on Workers Free.',
+    freeTierInfo: 'Workers Free includes 10,000 Neurons per day across models; after that, requests fail on Free. Workers Paid starts at $5/month and usage above the daily free allocation costs $0.011 per 1,000 Neurons. Some models are paid-only. Create an API token with Workers AI - Read and Workers AI - Edit permissions, then save your 32-character Account ID and token in the format ACCOUNT_ID:API_TOKEN. Choose a model listed as available on Workers Free.',
     docsUrl: 'https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/',
     builtIn: false,
     defaultModels: [
