@@ -63,8 +63,11 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
     ? sceneDurationChoice
     : sceneDurations[0] ?? 5;
   const totalDurationSec = sceneCount * sceneDurationSec;
+  const effectiveResolution = selected && selected.resolutions.includes(resolution)
+    ? resolution
+    : selected?.resolutions[0] ?? resolution;
   const rate = selected
-    ? selected.pricingEstimate.byResolution[resolution] ?? Object.values(selected.pricingEstimate.byResolution)[0]
+    ? selected.pricingEstimate.byResolution[effectiveResolution] ?? Object.values(selected.pricingEstimate.byResolution)[0]
     : undefined;
   const estimatedUsd = !selected
     ? null
@@ -122,7 +125,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
         prompt: prompt.trim(),
         style,
         aspectRatio,
-        resolution,
+        resolution: effectiveResolution,
         sceneDurationSec,
         continuityBible: plan.continuityBible,
         scenePrompts: plan.scenes.map((scene, index) => [
@@ -204,7 +207,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
 
             <label className="block space-y-1.5">
               <span className="text-xs font-semibold text-[#4E4762] dark:text-[#C8C1D8]">Resolution</span>
-              <select value={resolution} onChange={(event) => setResolution(event.target.value as VideoResolution)} disabled={busy || !selected}
+              <select value={effectiveResolution} onChange={(event) => setResolution(event.target.value as VideoResolution)} disabled={busy || !selected}
                 className="w-full rounded-lg bg-[#FAF9FC] dark:bg-[#14111D] border border-[#DBD5E8] dark:border-[#30283F] px-3 py-2.5 text-sm">
                 {(selected?.resolutions ?? ['720p']).map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
