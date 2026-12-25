@@ -18,6 +18,8 @@ interface OpenAiCompatConfig {
   asyncPollMaxAttempts?: number;
   asyncPollHeaders?: Record<string, string>;
   format: 'openai' | 'cohere_v2';
+  accountScoped?: boolean;
+  verifyModelId?: string;
 }
 
 // Strict HTTPS allowlist — prevents SSRF; users never supply custom URLs.
@@ -83,6 +85,14 @@ const PROVIDER_ENDPOINTS: Record<ThirdPartyProviderId, OpenAiCompatConfig> = {
     verifyUrl: 'https://api.sambanova.ai/v1/models',
     format: 'openai',
   },
+  cloudflare: {
+    id: 'cloudflare',
+    chatUrl: 'https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1/chat/completions',
+    verifyUrl: 'https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1/chat/completions',
+    accountScoped: true,
+    verifyModelId: '@cf/zai-org/glm-4.7-flash',
+    format: 'openai',
+  },
   nvidia: {
     id: 'nvidia',
     chatUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
@@ -136,6 +146,23 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
         return { valid: false, error: 'API key looks too short.' };
       }
       try {
+        if (cfg.accountScoped) {
+          const parts = trimmed.split(':');
+          const accountId = parts.shift() ?? '';
+          const token = parts.join(':');
+          if (!/^[a-f0-9]{32}$/i.test(accountId) || token.length < 20) {
+            return { valid: false, error: 'Cloudflare key must be entered as ACCOUNT_ID:API_TOKEN (32-character account ID followed by the API token).' };
+          }
+          const check = await fetch(cfg.verifyUrl.replace('{accountId}', accountId), {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + token, Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: cfg.verifyModelId, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 1, stream: false }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(15000),
+          });
+          if (check.ok) return { valid: true };
+          return { valid: false, error: 'Cloudflare rejected the Account ID/API token or the Workers AI model is unavailable (HTTP ' + check.status + ').' };
+        }
         const authScheme = cfg.id === 'fal' ? 'Key' : 'Bearer';
         const res = await fetch(cfg.verifyUrl, {
           method: 'GET',
@@ -168,6 +195,17 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
         throw new Error(`No API key configured for ${providerId}. Add one in User Settings.`);
       }
 
+      let authKey = key;
+      let chatUrl = cfg.chatUrl;
+      if (cfg.accountScoped) {
+        const parts = key.split(':');
+        const accountId = parts.shift() ?? '';
+        authKey = parts.join(':');
+        if (!/^[a-f0-9]{32}$/i.test(accountId) || authKey.length < 20) {
+          throw new Error('Cloudflare key must be entered as ACCOUNT_ID:API_TOKEN.');
+        }
+        chatUrl = cfg.chatUrl.replace('{accountId}', accountId);
+      }
       const started = Date.now();
       const messages = [
         ...(input.systemInstruction
@@ -182,11 +220,11 @@ export function createThirdPartyAdapter(providerId: ThirdPartyProviderId): Provi
 
       const timeoutSignal = AbortSignal.timeout(cfg.requestTimeoutMs ?? 30_000);
       const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
-      let res = await fetch(cfg.chatUrl, {
+      let res = await fetch(chatUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`,
+          Authorization: `Bearer ${authKey}`,
           Accept: 'application/json',
           ...(cfg.extraHeaders ?? {}),
         },
