@@ -82,6 +82,14 @@ test('SambaCloud free-tier models are discoverable but require explicit per-turn
   assert.equal(isAutoRunAllowedApiTarget('sambanova', 'gemma-4-31B-it'), false);
 });
 
+test('Cloudflare Gemma and Nemotron models are available for manual use', () => {
+  const gemma = findModelByApiTarget('cloudflare', '@cf/google/gemma-4-26b-a4b-it');
+  const nemotron = findModelByApiTarget('cloudflare', '@cf/nvidia/nemotron-3-120b-a12b');
+  assert.equal(gemma?.pricing, 'limited_free_tier');
+  assert.equal(nemotron?.pricing, 'limited_free_tier');
+  assert.equal(requiresProviderUsageConfirmation(gemma), true);
+  assert.equal(requiresProviderUsageConfirmation(nemotron), true);
+});
 test('Cloudflare GLM is available as a manually selected limited-free text model', () => {
   const model = findModelByApiTarget('cloudflare', '@cf/zai-org/glm-4.7-flash');
   assert.equal(model?.id, 'cloudflare-glm-4.7-flash');
