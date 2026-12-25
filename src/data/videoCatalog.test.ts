@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   VIDEO_MODEL_MAP,
   estimateVideoCost,
+  estimateVideoCostForClipDurations,
 } from './videoCatalog.ts';
 
 test('Fal LTX-2.5 Fast T2V exposes only provider-supported durations and sizes', () => {
@@ -60,4 +61,14 @@ test('Fal LTX-2.5 Fast estimates the documented price per generated second at al
 
   assert.deepEqual(costs.map((cost) => cost.usd), [0.9, 1.3, 1.9, 3.0]);
   assert.ok(costs.every((cost) => !cost.isStitched));
+});
+
+test('long video scene costs multiply provider pricing by the exact number of generated clips', () => {
+  const model = VIDEO_MODEL_MAP['siliconflow-wan-2.2-t2v'];
+  assert.ok(model);
+  const cost = estimateVideoCostForClipDurations(model, [5, 5, 5, 5, 5, 5], '720p');
+  assert.equal(cost.clips, 6);
+  assert.equal(cost.isStitched, true);
+  assert.equal(cost.usd, 1.74);
+  assert.deepEqual(cost.clipDurations, [5, 5, 5, 5, 5, 5]);
 });
