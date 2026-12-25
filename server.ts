@@ -1441,32 +1441,50 @@ app.post('/api/video/jobs', requireAuth, videoSubmitLimiter, async (req: AuthReq
     let finalRow;
 
     if (clipPlan.isStitched && adapter.poll) {
-      const submittedClips = await Promise.all(
-        clipPlan.clipDurations.map(async (clipDur, idx) => {
-          const clipOut = await adapter.submit({
-            apiKey,
-            apiModelId: spec.apiModelId!,
-            mode: data.mode,
-            prompt: data.scenePrompts?.[idx] ?? buildStitchPrompt(effectivePrompt, idx, clipPlan.clips),
-            aspectRatio: effectiveAspect,
-            durationSec: clipDur,
-            resolution: effectiveResolution,
-            referenceImageDataUrl: data.referenceImageDataUrl,
-            sourceVideoUrl: data.sourceVideoUrl,
-            cameraMotion: data.cameraMotion,
-            generateAudio: data.generateAudio,
-          });
-          return {
-            index: idx,
-            durationSec: clipDur,
-            externalJobId: clipOut.externalJobId,
-            pollUrl: clipOut.pollUrl ?? null,
-            status: clipOut.status,
-            outputVideoUrl: clipOut.outputVideoUrl ?? null,
-            errorMessage: clipOut.errorMessage ?? null,
-          };
-        }),
-      );
+      const submittedClips: {
+        index: number;
+        durationSec: number;
+        externalJobId: string | null;
+        pollUrl: string | null;
+        status: 'queued' | 'processing' | 'succeeded' | 'failed' | 'canceled';
+        outputVideoUrl: string | null;
+        errorMessage: string | null;
+      }[] = new Array(clipPlan.clips);
+      let nextClipIndex = 0;
+      const submitWorker = async () => {
+        while (true) {
+          const idx = nextClipIndex++;
+          if (idx >= clipPlan.clipDurations.length) return;
+          const clipDur = clipPlan.clipDurations[idx];
+          try {
+            const clipOut = await adapter.submit({
+              apiKey,
+              apiModelId: spec.apiModelId!,
+              mode: data.mode,
+              prompt: data.scenePrompts?.[idx] ?? buildStitchPrompt(effectivePrompt, idx, clipPlan.clips),
+              aspectRatio: effectiveAspect,
+              durationSec: clipDur,
+              resolution: effectiveResolution,
+              referenceImageDataUrl: data.referenceImageDataUrl,
+              sourceVideoUrl: data.sourceVideoUrl,
+              cameraMotion: data.cameraMotion,
+              generateAudio: data.generateAudio,
+            });
+            submittedClips[idx] = {
+              index: idx, durationSec: clipDur, externalJobId: clipOut.externalJobId,
+              pollUrl: clipOut.pollUrl ?? null, status: clipOut.status,
+              outputVideoUrl: clipOut.outputVideoUrl ?? null, errorMessage: clipOut.errorMessage ?? null,
+            };
+          } catch (clipError) {
+            submittedClips[idx] = {
+              index: idx, durationSec: clipDur, externalJobId: null, pollUrl: null,
+              status: 'failed', outputVideoUrl: null,
+              errorMessage: clipError instanceof Error ? clipError.message.slice(0, 500) : 'Scene submission failed.',
+            };
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, clipPlan.clips) }, () => submitWorker()));
 
       const hasFailure = submittedClips.some((c) => c.status === 'failed');
       finalRow = await createVideoJobRow({
