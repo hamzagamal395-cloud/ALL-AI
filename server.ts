@@ -83,6 +83,7 @@ import {
   downloadAndStitchClips,
   encodeStitchEnvelope,
   parseStitchEnvelope,
+  areAllStitchClipsTerminal,
 } from './src/server/video/stitcher.ts';
 import {
   deleteLocalVideo,
