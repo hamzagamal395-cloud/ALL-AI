@@ -8,7 +8,7 @@ import multer from 'multer';
 import { getUploadBatchValidationError, MULTIPART_LIMITS, MAX_UPLOAD_FILES } from './src/server/attachments/uploadLimits.ts';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
-import { AI_MODELS, findModelByApiTarget, requiresProviderUsageConfirmation } from './src/data/catalog.ts';
+import { AI_MODELS, requiresProviderUsageConfirmation } from './src/data/catalog.ts';
 import {
   PRICING_TIER_LABELS,
   VIDEO_MODEL_MAP,
