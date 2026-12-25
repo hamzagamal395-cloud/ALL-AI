@@ -299,6 +299,56 @@ test('SambaCloud uses the current case-sensitive model ID on its OpenAI-compatib
   });
 });
 
+test('Cloudflare Workers AI validates the Account ID and token format before network access', async () => {
+  let fetchCalled = false;
+  await withMockFetch(async () => { fetchCalled = true; return new Response('{}', { status: 200 }); }, async () => {
+    const result = await createThirdPartyAdapter('cloudflare').verifyKey!('bad-account:short-token');
+    assert.equal(result.valid, false);
+    assert.match(result.error || '', /ACCOUNT_ID:API_TOKEN/);
+  });
+  assert.equal(fetchCalled, false);
+});
+
+test('Cloudflare Workers AI verifies account-scoped credentials using its free GLM model', async () => {
+  const accountId = '0123456789abcdef0123456789abcdef';
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + accountId + '/ai/v1/chat/completions');
+    assert.equal(init?.method, 'POST');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-cloudflare-token-123456789');
+    const body = JSON.parse(String(init?.body)) as { model: string; max_tokens: number };
+    assert.equal(body.model, '@cf/zai-org/glm-4.7-flash');
+    assert.equal(body.max_tokens, 1);
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), { status: 200 });
+  }, async () => {
+    const result = await createThirdPartyAdapter('cloudflare').verifyKey!(accountId + ':test-cloudflare-token-123456789');
+    assert.deepEqual(result, { valid: true });
+  });
+});
+
+test('Cloudflare Workers AI sends chat only to the validated account endpoint', async () => {
+  const accountId = '0123456789abcdef0123456789abcdef';
+  await withMockFetch(async (url, init) => {
+    assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + accountId + '/ai/v1/chat/completions');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-cloudflare-token-123456789');
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    assert.equal(body.model, '@cf/zai-org/glm-4.7-flash');
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Cloudflare response.' } }] }), { status: 200 });
+  }, async () => {
+    const result = await createThirdPartyAdapter('cloudflare').generate({
+      modelId: '@cf/zai-org/glm-4.7-flash',
+      prompt: 'Explain free-tier model routing.',
+      apiKey: accountId + ':test-cloudflare-token-123456789',
+    });
+    assert.equal(result.text, 'Cloudflare response.');
+    assert.equal(result.providerId, 'cloudflare');
+  });
+});
+
+test('Cloudflare is a registered supported provider', () => {
+  assert.equal(isThirdPartyProvider('cloudflare'), true);
+});
 test('short provider API keys are rejected before network access', async () => {
   let fetchCalled = false;
   await withMockFetch(async () => {
