@@ -35,6 +35,7 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
   const selected = candidates.find((model) => model.id === modelId) ?? candidates[0] ?? null;
   const [prompt, setPrompt] = useState('');
   const [sceneCount, setSceneCount] = useState(6);
+  const [sceneDurationChoice, setSceneDurationChoice] = useState(5);
   const [style, setStyle] = useState('Cinematic');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [resolution, setResolution] = useState<VideoResolution>('720p');
@@ -57,7 +58,10 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
   const plannerModel = plannerModels.find((model) => model.id === plannerModelId) ?? plannerModels[0] ?? null;
   const needsPlannerConsent = Boolean(plannerModel && plannerModel.pricing !== 'completely_free');
 
-  const sceneDurationSec = selected?.nativeDurationsSec[0] ?? 5;
+  const sceneDurations = selected?.nativeDurationsSec ?? [5];
+  const sceneDurationSec = selected && selected.nativeDurationsSec.includes(sceneDurationChoice)
+    ? sceneDurationChoice
+    : sceneDurations[0] ?? 5;
   const totalDurationSec = sceneCount * sceneDurationSec;
   const rate = selected
     ? selected.pricingEstimate.byResolution[resolution] ?? Object.values(selected.pricingEstimate.byResolution)[0]
@@ -190,6 +194,14 @@ export function LongVideoMaker({ user, models, onSignIn, onOpenSettings, onJobCr
                 <option value="16:9">16:9 · YouTube</option><option value="9:16">9:16 · Shorts</option><option value="1:1">1:1 · Square</option>
               </select>
             </label>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-[#4E4762] dark:text-[#C8C1D8]">Clip length</span>
+              <select value={sceneDurationSec} onChange={(event) => setSceneDurationChoice(Number(event.target.value))} disabled={busy || !selected}
+                className="w-full rounded-lg bg-[#FAF9FC] dark:bg-[#14111D] border border-[#DBD5E8] dark:border-[#30283F] px-3 py-2.5 text-sm">
+                {sceneDurations.map((duration) => <option key={duration} value={duration}>{duration} seconds per scene</option>)}
+              </select>
+            </label>
+
             <label className="block space-y-1.5">
               <span className="text-xs font-semibold text-[#4E4762] dark:text-[#C8C1D8]">Resolution</span>
               <select value={resolution} onChange={(event) => setResolution(event.target.value as VideoResolution)} disabled={busy || !selected}
