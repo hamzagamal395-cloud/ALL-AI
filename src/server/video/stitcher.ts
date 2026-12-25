@@ -11,7 +11,9 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-const STORAGE_DIR = path.resolve('/tmp', 'all-ai-videos');
+const STORAGE_DIR = path.resolve(
+  process.env['VIDEO_STORAGE_DIR']?.trim() || path.resolve('/tmp', 'all-ai-videos'),
+);
 const FFMPEG_BIN = '/usr/bin/ffmpeg';
 const MAX_SINGLE_CLIP_BYTES = 50 * 1024 * 1024; // 50 MB per clip
 const MAX_STITCHED_BYTES = 100 * 1024 * 1024; // 100 MB combined cap
@@ -30,6 +32,12 @@ export interface StitchClipState {
 export interface StitchJobEnvelope {
   v: 1;
   clips: StitchClipState[];
+}
+
+export function areAllStitchClipsTerminal(clips: readonly Pick<StitchClipState, 'status'>[]): boolean {
+  return clips.length > 0 && clips.every((clip) =>
+    clip.status === 'succeeded' || clip.status === 'failed' || clip.status === 'canceled',
+  );
 }
 
 export function encodeStitchEnvelope(clips: StitchClipState[]): string {
