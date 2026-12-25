@@ -1,12 +1,33 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+} from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
+export async function signInWithGoogle() {
+  try {
+    return await signInWithPopup(auth, googleAuthProvider);
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, googleAuthProvider);
+      return null;
+    }
+    throw error;
+  }
+}
+
+export const completeGoogleRedirect = () => getRedirectResult(auth);
 export const logOut = () => signOut(auth);
 
 export async function optionalAuthHeaders(extra: HeadersInit = {}): Promise<Headers> {
@@ -23,9 +44,7 @@ export async function optionalAuthHeaders(extra: HeadersInit = {}): Promise<Head
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
   await auth.authStateReady();
   const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in to perform this action.');
-  }
+  if (!user) throw new Error('Please sign in to perform this action.');
   const token = await user.getIdToken();
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
