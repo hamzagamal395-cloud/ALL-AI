@@ -439,7 +439,7 @@ export function Workspace({
           !model.autoRunAllowed &&
           (model.availability === 'operational' || model.availability === 'beta') &&
           providers.some((provider) => provider.id === model.apiProviderId && provider.connected),
-        )
+        ).filter((model, index, all) => all.findIndex((candidate) => candidate.apiProviderId === model.apiProviderId) === index)
       : [];
     const providerUsageModels = explicitlySelectedUsageModels.length > 0
       ? explicitlySelectedUsageModels
