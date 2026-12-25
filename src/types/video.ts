@@ -21,7 +21,7 @@ export type VideoPricingTier =
 
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
 
-export type VideoResolution = '480p' | '540p' | '720p' | '1080p' | '1440p' | '2160p';
+export type VideoResolution = '480p' | '540p' | '720p' | '768p' | '1080p' | '1440p' | '2160p';
 
 export type VideoJobStatus = 'queued' | 'processing' | 'succeeded' | 'failed' | 'canceled';
 
